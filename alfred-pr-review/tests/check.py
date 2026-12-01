@@ -158,6 +158,9 @@ def check():
             assert previous["variables"]["report"] == "Findings for run-1-final"
             assert review.main("history", rows[0]["uid"], rows[0]["uid"]) == {}
             assert len(sent) == 2
+            for prompt in sent:
+                assert all(f"[P{level}]" in prompt for level in range(4))
+                assert "top-level PR conversation comment with exactly `LGTM` as its entire body" in prompt
 
             review.save_record("43", {"status": "interrupted", "reviewed_head": first_head,
                                       "head": head, "findings": "Older saved report"})

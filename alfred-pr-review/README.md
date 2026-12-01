@@ -24,7 +24,9 @@ After a completed review of the current commit, Activity checks for new inline f
 
 Press ⌘↩ to review or ⌘⇧↩ to re-review. Press ⌘O to open the thread in T3 Code or ⌘⇧C to copy the displayed findings.
 
-Starting a review authorizes the reviewer to post verified, important inline comments with your GitHub account. A re-review uses the settings saved in its T3 Code thread. If you re-review from an earlier version, set the thread to Codex GPT-6.2 Sol at Medium first.
+Starting a review authorizes the reviewer to post findings with your GitHub account. Each inline finding starts with a priority from `[P0]` to `[P3]`. When a completed review has no actionable findings, the reviewer posts `LGTM` as a PR conversation comment. Use Approve PR to submit an approval.
+
+A re-review uses the settings saved in its T3 Code thread. If you re-review from an earlier version, set the thread to Codex GPT-6.2 Sol at Medium first.
 
 ## Build and test
 
