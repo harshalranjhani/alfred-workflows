@@ -33,6 +33,8 @@ def check():
     ui = json.loads(SOURCE.with_name("ui.json").read_text())
     assert ui["variablesconfig"]["review_selection"]["src"] == "variable"
     assert ui["variablesconfig"]["keyword_pr"]["src"] == "args[0]"
+    for action in ("review", "rereview"):
+        assert ui["variables"][f"{action}_action"][-1]["args"] == [action, "{value:pr.text}", "{value:guidance.text}"]
     assert any(event["triggers"] == "launched" and
                event["action"]["args"] == ["auto", "{var:review_selection}"]
                for event in ui["window"]["root"]["events"])
@@ -117,10 +119,16 @@ def check():
             assert not sent
             assert not review.main("select", "#42")["update"]["ids"]["rereview"]["enabled"]
             assert review.main("init", url)["update"]["ids"]["pr"]["text"] == "42"
-            assert review.main("auto", url)["pulse"]["interval"] == 2
+            default_prompt = review.make_prompt("review", url, {"baseRefOid": base, "headRefOid": head}, {}, " \n")
+            assert "Optional guidance for this round" not in default_prompt
+            first_guidance = 'Focus on the queue changes.\nCheck when "needs_review" is set.'
+            submitted = review.main("review", "#42", guidance=first_guidance)
+            assert submitted["pulse"]["interval"] == 2
+            assert submitted["update"]["ids"]["guidance"]["text"] == ""
             assert review.main("auto", selection)["pulse"]["interval"] == 2
             assert len(sent) == 1
             assert all(str(ref) in sent[0] for ref in refs)
+            assert first_guidance in sent[0]
             assert review.main("review", "#42")["update"]["ids"]["status"]["text"].startswith("A review")
             first_head = head
             thread.update(status="completed", activeRunId=None, pendingBackgroundTasks=[{"awaited": True}])
@@ -132,14 +140,17 @@ def check():
             head = commit("pr", "updated")
             run_id = "run-2"
             (worktree / "untracked").touch()
-            result = review.main("auto", selection)
+            second_guidance = "Recheck only the case where both workers are waiting."
+            result = review.main("rereview", "42", guidance=second_guidance)
             assert "local changes" in result["update"]["ids"]["status"]["text"]
+            assert "text" not in result["update"]["ids"]["guidance"]
             assert len(sent) == 1
             (worktree / "untracked").unlink()
-            assert review.main("auto", selection)["pulse"]["interval"] == 2
+            assert review.main("rereview", "42", guidance=second_guidance)["pulse"]["interval"] == 2
             assert f"Last completed review head: {first_head}" in sent[-1]
             assert "Re-review this PR" in sent[-1]
             assert "Findings for run-1-final" in sent[-1]
+            assert second_guidance in sent[-1] and first_guidance not in sent[-1]
             thread.update(status="completed", latestRunId=run_id)
             assert review.main("poll", "42")["variables"]["report"] == "Findings for run-2"
             assert review.read_record("42")["thread"] == "thread"

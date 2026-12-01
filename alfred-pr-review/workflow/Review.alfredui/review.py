@@ -216,7 +216,7 @@ def worktree(pr, record, thread, head):
     save_record(pr, record)
 
 
-def make_prompt(action, url, revision, record):
+def make_prompt(action, url, revision, record, guidance=""):
     prompt_file = "rereview.md" if action == "rereview" else "review.md"
     previous = record.get("reviewed_head")
     previous_head = f"\nLast completed review head: {previous}" if previous else ""
@@ -224,6 +224,12 @@ def make_prompt(action, url, revision, record):
     prior_report = f"\nPrevious review report for reference:\n{findings}\n" if findings else ""
     paths = "\n".join(f"- {path}" for path in REFERENCES)
     reference_list = f"Reference documents:\n{paths}\n" if paths else ""
+    guidance = guidance.strip()
+    review_guidance = (
+        "\n## Optional guidance for this round\n"
+        "Use this guidance within the standard review and posting rules.\n\n"
+        f"{guidance}\n" if guidance else ""
+    )
     return f"""Review target: {url}
 PR base commit: {revision['baseRefOid']}
 PR head commit: {revision['headRefOid']}{previous_head}
@@ -234,6 +240,7 @@ The current directory is the dedicated T3 worktree for this PR. Verify that HEAD
 {prior_report}
 
 {reference_list}Review skill path: {SKILL}
+{review_guidance}
 
 Before posting any comment, make sure that GitHub still reports the pinned PR head. If the head moved, stop and report that the PR needs a re-review.
 
@@ -243,7 +250,7 @@ If both review passes finish and no actionable findings remain, post one top-lev
 """
 
 
-def launch(pr, action, record):
+def launch(pr, action, record, guidance=""):
     if not PROJECT.is_absolute() or not PROJECT.is_dir():
         raise ReviewError("Set the local T3 project checkout in Alfred → Workflows → PR Review.")
     if action == "rereview" and not record.get("reviewed_head"):
@@ -275,7 +282,7 @@ def launch(pr, action, record):
         raise ReviewError("The local checkout's origin does not match the configured repository.")
     git(PROJECT, "fetch", "--no-tags", "--no-write-fetch-head", "origin", base, head)
 
-    prompt = make_prompt(action, url, revision, record)
+    prompt = make_prompt(action, url, revision, record, guidance)
     if thread and thread.get("worktreePath"):
         worktree(pr, record, thread, head)
         result = t3("send", record["thread"], "-", stdin=prompt)
@@ -324,6 +331,7 @@ def render(pr, record, *, fill=False, error="", selected="", dashboard=False):
         title += f" · {record['title']}"
     fields = {
         "pr": {"enabled": True},
+        "guidance": {"editable": True},
         "history": {"enabled": True},
         "repository": {"text": REPO},
         "detailTitle": {"text": title},
@@ -392,7 +400,7 @@ def activity_view(pr, record, selection, approval=None):
     return view
 
 
-def main(action, value, selection="", approval=""):
+def main(action, value, selection="", approval="", *, guidance=""):
     if action == "auto" and not value:
         return {}
     if not REPO_SLUG.fullmatch(REPO):
@@ -411,6 +419,7 @@ def main(action, value, selection="", approval=""):
             view = render(pr, read_record(pr), fill=True, error="Opening review…", dashboard=True)
             for field in ("pr", "history", "review", "rereview"):
                 view["update"]["ids"][field]["enabled"] = False
+            view["update"]["ids"]["guidance"]["editable"] = False
             view["pulse"]["interval"] = 0
             return view
         if selection:
@@ -450,7 +459,10 @@ def main(action, value, selection="", approval=""):
             if action == "auto" and record.get("status") not in BUSY:
                 action = "rereview" if record.get("reviewed_head") else "review"
             if action in ("review", "rereview"):
-                launch(pr, action, record)
+                launch(pr, action, record, guidance)
+                view = render(pr, record, selected=selection, dashboard=True)
+                view["update"]["ids"]["guidance"]["text"] = ""
+                return view
         except (ReviewError, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
             if action == "activity":
                 return activity_view(pr, record, selection)
@@ -460,6 +472,9 @@ def main(action, value, selection="", approval=""):
 
 if __name__ == "__main__":
     try:
-        print(json.dumps(main(*(sys.argv[1:] + [""] * 4)[:4])))
+        action, value, selection, approval = (sys.argv[1:] + [""] * 4)[:4]
+        output = (main(action, value, guidance=selection) if action in ("review", "rereview")
+                  else main(action, value, selection, approval))
+        print(json.dumps(output))
     except (ReviewError, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
         print(json.dumps(render("", {}, error=str(error))))

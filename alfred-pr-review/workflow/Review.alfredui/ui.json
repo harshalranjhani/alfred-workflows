@@ -16,6 +16,9 @@
               "pr": {
                 "enabled": false
               },
+              "guidance": {
+                "editable": false
+              },
               "review": {
                 "enabled": false
               },
@@ -46,7 +49,8 @@
         "src": "review.py",
         "args": [
           "review",
-          "{value:pr.text}"
+          "{value:pr.text}",
+          "{value:guidance.text}"
         ],
         "async": true
       }
@@ -62,6 +66,9 @@
             "ids": {
               "pr": {
                 "enabled": false
+              },
+              "guidance": {
+                "editable": false
               },
               "review": {
                 "enabled": false
@@ -93,7 +100,8 @@
         "src": "review.py",
         "args": [
           "rereview",
-          "{value:pr.text}"
+          "{value:pr.text}",
+          "{value:guidance.text}"
         ],
         "async": true
       }
@@ -118,7 +126,7 @@
     "title": "PR Review",
     "size": {
       "width": 890,
-      "height": 600
+      "height": 660
     },
     "root": {
       "type": "view",
@@ -482,6 +490,29 @@
                           }
                         }
                       ]
+                    },
+                    {
+                      "type": "label",
+                      "text": "Review guidance (optional)",
+                      "font": {
+                        "size": 12
+                      },
+                      "colour": "secondaryLabelColor"
+                    },
+                    {
+                      "type": "textarea",
+                      "id": "guidance",
+                      "editable": true,
+                      "selectable": true,
+                      "bordertype": "bezel",
+                      "disableallsubstitutions": true,
+                      "autoadjustcontentinsets": false,
+                      "constraints": {
+                        "size": {
+                          "height": 52
+                        },
+                        "stretch": "horizontal"
+                      }
                     },
                     {
                       "type": "view",

@@ -16,6 +16,8 @@ Select a pull request link, press ⌘/, and choose Review or re-review PR. The a
 
 Type `prreview` to open the dashboard. To open a specific pull request, type its number after the keyword, for example `prreview 123`. The keyword opens the panel without starting a review.
 
+To guide a review, enter notes in Review guidance before you choose Review or Re-review. The notes add focus for that round. The standard review and posting rules still apply. The field clears when Alfred queues the review.
+
 Select a round in History to read its findings. Filter by pull request number or title. The dashboard counts pull requests reviewed, completed rounds, and completed re-reviews. Records from older versions include the saved report and latest attempt when available.
 
 Choose Activity to see the ten most recent GitHub comments, replies, and review summaries. The feed includes replies from any reviewer and links to the original comments. It shows whether inline threads are open, resolved, or outdated. The commit indicator shows when new code arrived after the last review. Choose Activity again to refresh.
