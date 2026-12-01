@@ -26,7 +26,8 @@
                 "enabled": false
               },
               "status": {
-                "text": "Preparing review…"
+                "text": "Preparing review…",
+                "colour": "systemBlueColor"
               },
               "history": {
                 "enabled": false
@@ -39,6 +40,12 @@
               },
               "approve": {
                 "enabled": false
+              },
+              "reviewer": {
+                "enabled": false
+              },
+              "effort": {
+                "enabled": false
               }
             }
           }
@@ -50,7 +57,9 @@
         "args": [
           "review",
           "{value:pr.text}",
-          "{value:guidance.text}"
+          "{value:guidance.text}",
+          "{value:reviewer.selected.value}",
+          "{value:effort.selected.value}"
         ],
         "async": true
       }
@@ -77,7 +86,8 @@
                 "enabled": false
               },
               "status": {
-                "text": "Preparing review…"
+                "text": "Preparing review…",
+                "colour": "systemBlueColor"
               },
               "history": {
                 "enabled": false
@@ -90,6 +100,12 @@
               },
               "approve": {
                 "enabled": false
+              },
+              "reviewer": {
+                "enabled": false
+              },
+              "effort": {
+                "enabled": false
               }
             }
           }
@@ -101,7 +117,9 @@
         "args": [
           "rereview",
           "{value:pr.text}",
-          "{value:guidance.text}"
+          "{value:guidance.text}",
+          "{value:reviewer.selected.value}",
+          "{value:effort.selected.value}"
         ],
         "async": true
       }
@@ -126,7 +144,7 @@
     "title": "PR Review",
     "size": {
       "width": 890,
-      "height": 660
+      "height": 700
     },
     "root": {
       "type": "view",
@@ -219,7 +237,7 @@
                 },
                 {
                   "type": "label",
-                  "text": "Codex · GPT-6.2 Sol · Medium",
+                  "text": "Default: Codex · GPT-6.2 Sol · Medium",
                   "colour": "secondaryLabelColor",
                   "font": {
                     "size": 11
@@ -227,7 +245,8 @@
                   "constraints": {
                     "region": "right",
                     "position": "right"
-                  }
+                  },
+                  "id": "modelBadge"
                 }
               ],
               "constraints": {
@@ -493,7 +512,7 @@
                     },
                     {
                       "type": "label",
-                      "text": "Review guidance (optional)",
+                      "text": "Guidance for this round (optional)",
                       "font": {
                         "size": 12
                       },
@@ -512,7 +531,140 @@
                           "height": 52
                         },
                         "stretch": "horizontal"
-                      }
+                      },
+                      "placeholder": "e.g. Focus on pagination and missing tests"
+                    },
+                    {
+                      "type": "view",
+                      "layout": "inline",
+                      "direction": "horizontal",
+                      "spacing": 8,
+                      "components": [
+                        {
+                          "type": "label",
+                          "text": "Reviewer",
+                          "colour": "secondaryLabelColor",
+                          "font": {
+                            "size": 12
+                          }
+                        },
+                        {
+                          "type": "picker",
+                          "id": "reviewer",
+                          "items": [
+                            {
+                              "text": "Codex · GPT-6.2 Sol",
+                              "value": "codex/gpt-6.2-sol"
+                            },
+                            {
+                              "text": "Codex · GPT-6.2 Astra",
+                              "value": "codex/gpt-6.2-astra"
+                            },
+                            {
+                              "text": "Codex · GPT-6.1 Terra",
+                              "value": "codex/gpt-6.1-terra"
+                            },
+                            {
+                              "text": "Codex · GPT-6.1 Sol",
+                              "value": "codex/gpt-6.1-sol"
+                            },
+                            {
+                              "text": "Codex · GPT-6 Astra",
+                              "value": "codex/gpt-6-astra"
+                            },
+                            {
+                              "text": "Codex · GPT-6 Luna",
+                              "value": "codex/gpt-6-luna"
+                            },
+                            {
+                              "type": "separator"
+                            },
+                            {
+                              "text": "Claude · Claude Opus 5.5",
+                              "value": "claudeAgent/claude-opus-5-5"
+                            },
+                            {
+                              "text": "Claude · Claude Sonnet 5.5",
+                              "value": "claudeAgent/claude-sonnet-5-5"
+                            },
+                            {
+                              "text": "Claude · Claude Fable 5.2",
+                              "value": "claudeAgent/claude-fable-5-2"
+                            },
+                            {
+                              "text": "Claude · Claude Haiku 5.5",
+                              "value": "claudeAgent/claude-haiku-5-5"
+                            },
+                            {
+                              "type": "separator"
+                            },
+                            {
+                              "text": "Grok Build · Grok 4.7",
+                              "value": "cursor/grok-4.7"
+                            },
+                            {
+                              "text": "Grok Build · Gemini 4 Neon",
+                              "value": "cursor/gemini-4-neon"
+                            },
+                            {
+                              "text": "Grok Build · Claude Opus 5.5",
+                              "value": "cursor/claude-opus-5-5"
+                            },
+                            {
+                              "text": "Grok Build · Composer 2.5",
+                              "value": "cursor/composer-2.5"
+                            }
+                          ],
+                          "selected": "codex/gpt-6.2-sol",
+                          "tooltip": "Provider and model for the next round. A different model than the PR's last round starts a new T3 thread with the previous report.",
+                          "constraints": {
+                            "size": {
+                              "width": 250
+                            }
+                          }
+                        },
+                        {
+                          "type": "label",
+                          "text": "Effort",
+                          "colour": "secondaryLabelColor",
+                          "font": {
+                            "size": 12
+                          }
+                        },
+                        {
+                          "type": "picker",
+                          "id": "effort",
+                          "items": [
+                            {
+                              "text": "Low",
+                              "value": "low"
+                            },
+                            {
+                              "text": "Medium",
+                              "value": "medium"
+                            },
+                            {
+                              "text": "High",
+                              "value": "high"
+                            },
+                            {
+                              "text": "XHigh",
+                              "value": "xhigh"
+                            },
+                            {
+                              "text": "Max",
+                              "value": "max"
+                            }
+                          ],
+                          "selected": "medium",
+                          "tooltip": "Reasoning effort for the next round",
+                          "constraints": {
+                            "size": {
+                              "width": 110
+                            }
+                          }
+                        }
+                      ]
                     },
                     {
                       "type": "view",
@@ -532,21 +684,32 @@
                               "triggers": "actioned",
                               "action": "{var:review_action}"
                             }
-                          ]
+                          ],
+                          "effect": "glass",
+                          "bordershape": "capsule"
                         },
                         {
                           "type": "button",
                           "id": "rereview",
                           "text": "Re-review",
                           "shortcut": "⌘⇧↩",
-                          "tooltip": "Re-review in the same thread · ⌘⇧↩",
+                          "tooltip": "Re-review with the previous report as context · ⌘⇧↩",
                           "enabled": false,
                           "events": [
                             {
                               "triggers": "actioned",
                               "action": "{var:rereview_action}"
                             }
-                          ]
+                          ],
+                          "bordershape": "capsule"
+                        },
+                        {
+                          "type": "view",
+                          "constraints": {
+                            "size": {
+                              "width": 10
+                            }
+                          }
                         },
                         {
                           "type": "button",

@@ -25,9 +25,35 @@ REFERENCES = tuple(Path(line.strip()).expanduser() for line in
                    os.environ.get("review_documents", "").splitlines() if line.strip())
 SKILL = (HOME / ".codex/plugins/cache/mattpocock/mattpocock-skills/1.3.2"
          / "skills/engineering/code-review/SKILL.md")
-PROVIDER = "codex"
-MODEL = "gpt-6.2-sol"
-EFFORT = "reasoningEffort=medium"
+EFFORTS = {"low": "Low", "medium": "Medium", "high": "High", "xhigh": "XHigh", "max": "Max"}
+FULL = tuple(EFFORTS)
+# Provider instance, display name, and models: (id, label, effort option id, supported efforts).
+PROVIDERS = (
+    ("codex", "Codex", (
+        ("gpt-6.2-sol", "GPT-6.2 Sol", "reasoningEffort", FULL),
+        ("gpt-6.2-astra", "GPT-6.2 Astra", "reasoningEffort", FULL),
+        ("gpt-6.1-terra", "GPT-6.1 Terra", "reasoningEffort", FULL),
+        ("gpt-6.1-sol", "GPT-6.1 Sol", "reasoningEffort", FULL),
+        ("gpt-6-astra", "GPT-6 Astra", "reasoningEffort", FULL),
+        ("gpt-6-luna", "GPT-6 Luna", "reasoningEffort", FULL),
+    )),
+    ("claudeAgent", "Claude", (
+        ("claude-opus-5-5", "Claude Opus 5.5", "effort", FULL),
+        ("claude-sonnet-5-5", "Claude Sonnet 5.5", "effort", FULL),
+        ("claude-fable-5-2", "Claude Fable 5.2", "effort", FULL),
+        ("claude-haiku-5-5", "Claude Haiku 5.5", "effort", FULL),
+    )),
+    ("cursor", "Grok Build", (
+        ("grok-4.7", "Grok 4.7", "reasoning_effort", FULL[:4]),
+        ("gemini-4-neon", "Gemini 4 Neon", "reasoning_effort", FULL[:4]),
+        ("claude-opus-5-5", "Claude Opus 5.5", "effort", FULL),
+        ("composer-2.5", "Composer 2.5", "", ()),
+    )),
+)
+MODELS = {f"{provider}/{model}": {"provider": provider, "model": model, "label": f"{name} · {label}",
+                                  "option": option, "efforts": efforts}
+          for provider, name, models in PROVIDERS for model, label, option, efforts in models}
+DEFAULT_CHOICE = {"reviewer": "codex/gpt-6.2-sol", "effort": "medium"}
 BUSY = {"preparing", "queued", "starting", "running", "waiting", "submitted", "following"}
 ROUND_LABELS = {"review": "Review", "rereview": "Re-review", "saved": "Saved review"}
 STATUS_LABELS = {"waiting": "Needs input", "completed": "Complete", "failed": "Failed",
@@ -42,6 +68,38 @@ os.environ["PATH"] = os.pathsep.join((str(HOME / ".local/bin"), "/opt/homebrew/b
 
 class ReviewError(Exception):
     pass
+
+
+def make_choice(reviewer, effort):
+    """Validate the Reviewer and Effort pickers and return the saved choice."""
+    reviewer = reviewer.strip() or DEFAULT_CHOICE["reviewer"]
+    effort = effort.strip() or DEFAULT_CHOICE["effort"]
+    model = MODELS.get(reviewer)
+    if not model:
+        raise ReviewError("Choose a reviewer model from the list.")
+    if effort not in EFFORTS:
+        raise ReviewError("Choose an effort level from the list.")
+    if not model["efforts"]:
+        effort = ""
+    elif effort not in model["efforts"]:
+        raise ReviewError(f"{model['label']} supports effort up to {EFFORTS[model['efforts'][-1]]}.")
+    return {"reviewer": reviewer, "effort": effort}
+
+
+def choice_label(choice):
+    model = MODELS.get((choice or {}).get("reviewer", ""))
+    if not model:
+        return ""
+    effort = EFFORTS.get(choice.get("effort", ""), "")
+    return " · ".join(part for part in (model["label"], effort) if part)
+
+
+def thread_choice(record, thread):
+    """The model a review thread runs, including threads from versions without the picker."""
+    if record.get("choice"):
+        return record["choice"]
+    reviewer = f"{thread['providerInstanceId']}/{thread['model']}"
+    return {"reviewer": reviewer, "effort": "medium"} if reviewer in MODELS else {}
 
 
 def command(*args, timeout=25, stdin=None, env=None):
@@ -140,8 +198,9 @@ def history_fields(selected):
                 rereviews += kind == "rereview"
                 reviewed_prs.add(pr)
             started = datetime.fromisoformat(entry["started"]).astimezone() if entry.get("started") else None
+            model = MODELS.get((entry.get("choice") or {}).get("reviewer", ""), {}).get("label", "")
             subtitle = " · ".join(part for part in (status_label(state), started.strftime("%b %d") if started else "",
-                                                    entry.get("head", "")[:7]) if part)
+                                                    model.rsplit(" · ", 1)[-1]) if part)
             row = {"uid": f"{pr}:{entry['id']}", "historyTitle.text": f"#{pr}    {ROUND_LABELS[kind]}",
                    "historyMeta.text": subtitle, "title": record.get("title", "")}
             items.append((started.timestamp() if started else modified, index, row))
@@ -216,12 +275,16 @@ def worktree(pr, record, thread, head):
     save_record(pr, record)
 
 
-def make_prompt(action, url, revision, record, guidance=""):
+def make_prompt(action, url, revision, record, guidance="", new_thread=False):
     prompt_file = "rereview.md" if action == "rereview" else "review.md"
     previous = record.get("reviewed_head")
     previous_head = f"\nLast completed review head: {previous}" if previous else ""
     findings = record.get("findings") if action == "rereview" else None
     prior_report = f"\nPrevious review report for reference:\n{findings}\n" if findings else ""
+    if new_thread:
+        prior_report += ("\nThis round runs in a new thread with a different reviewer model. Treat the previous "
+                         "report as the record of earlier rounds, and read the PR's existing review comments "
+                         "on GitHub before posting so you do not duplicate them.\n")
     paths = "\n".join(f"- {path}" for path in REFERENCES)
     reference_list = f"Reference documents:\n{paths}\n" if paths else ""
     guidance = guidance.strip()
@@ -250,7 +313,9 @@ If both review passes finish and no actionable findings remain, post one top-lev
 """
 
 
-def launch(pr, action, record, guidance=""):
+def launch(pr, action, record, guidance="", choice=None):
+    choice = choice or dict(DEFAULT_CHOICE)
+    model = MODELS[choice["reviewer"]]
     if not PROJECT.is_absolute() or not PROJECT.is_dir():
         raise ReviewError("Set the local T3 project checkout in Alfred → Workflows → PR Review.")
     if action == "rereview" and not record.get("reviewed_head"):
@@ -263,8 +328,6 @@ def launch(pr, action, record, guidance=""):
         thread = read_thread(record)["thread"]
         if thread.get("activeRunId") or thread["status"] in BUSY:
             raise ReviewError("A review is already running. Open it in T3 if it needs input.")
-        if (thread["providerInstanceId"], thread["model"]) != (PROVIDER, MODEL):
-            raise ReviewError("Set the review thread to Codex GPT-6.2 Sol at Medium in T3.")
 
     for path in (*REFERENCES, SKILL):
         if not path.is_file() or not os.access(path, os.R_OK):
@@ -282,25 +345,30 @@ def launch(pr, action, record, guidance=""):
         raise ReviewError("The local checkout's origin does not match the configured repository.")
     git(PROJECT, "fetch", "--no-tags", "--no-write-fetch-head", "origin", base, head)
 
-    prompt = make_prompt(action, url, revision, record, guidance)
-    if thread and thread.get("worktreePath"):
+    # T3 cannot switch a thread's model from the CLI, so a different choice gets a new
+    # thread. The re-review prompt carries the previous report into that thread.
+    same_thread = bool(thread and thread.get("worktreePath") and thread_choice(record, thread) == choice)
+    prompt = make_prompt(action, url, revision, record, guidance, new_thread=bool(thread) and not same_thread)
+    if same_thread:
         worktree(pr, record, thread, head)
         result = t3("send", record["thread"], "-", stdin=prompt)
-    elif action == "review":
-        record["branch"] = f"alfred-review/pr-{pr}-{uuid.uuid4().hex[:8]}"
-        result = t3("start", str(PROJECT), "-", "--title", f"{REPO.rsplit('/', 1)[-1]} PR #{pr} review",
-                    "--provider", PROVIDER, "--model", MODEL, "--option", EFFORT,
-                    "--worktree", head, "--branch", record["branch"], stdin=prompt)
     else:
-        raise ReviewError("The review worktree is unavailable. Open the thread in T3.")
+        options = ("--option", f"{model['option']}={choice['effort']}") if model["option"] and choice["effort"] else ()
+        branch = f"alfred-review/pr-{pr}-{uuid.uuid4().hex[:8]}"
+        kind = "re-review" if action == "rereview" else "review"
+        result = t3("start", str(PROJECT), "-", "--title", f"{REPO.rsplit('/', 1)[-1]} PR #{pr} {kind}",
+                    "--provider", model["provider"], "--model", model["model"], *options,
+                    "--worktree", head, "--branch", branch, stdin=prompt)
+        record["branch"] = branch
+        record.pop("checkout_head", None)
 
     record.setdefault("rounds", rounds(record)).append({
         "id": uuid.uuid4().hex, "kind": action, "head": head, "status": "submitted",
-        "started": datetime.now(timezone.utc).isoformat(),
+        "started": datetime.now(timezone.utc).isoformat(), "choice": choice,
     })
     record.update(thread=result["threadId"], run=result["runId"], head=head, status="submitted",
-                  title=revision.get("title", ""),
-                  link=result.get("link") or record.get("link", ""))
+                  title=revision.get("title", ""), choice=choice,
+                  link=result.get("link") or ("" if not same_thread else record.get("link", "")))
     save_record(pr, record)
 
 
@@ -310,7 +378,12 @@ def thread_url(link):
     return url if url.startswith(("t3-thread://", "https://app.t3.codes/")) else ""
 
 
-def render(pr, record, *, fill=False, error="", selected="", dashboard=False):
+STATUS_COLOURS = {"completed": "systemGreenColor", "failed": "systemRedColor", "waiting": "systemOrangeColor",
+                  "no_result": "systemOrangeColor", "interrupted": "systemOrangeColor",
+                  "cancelled": "secondaryLabelColor", "rolled_back": "secondaryLabelColor"}
+
+
+def render(pr, record, *, fill=False, error="", selected="", dashboard=False, pick=False):
     state = record.get("status")
     active = state in BUSY
     reviewed = bool(record.get("reviewed_head"))
@@ -329,15 +402,22 @@ def render(pr, record, *, fill=False, error="", selected="", dashboard=False):
     title = f"PR #{pr}" if pr else "Select a pull request"
     if record.get("title"):
         title += f" · {record['title']}"
+    last_choice = entry.get("choice") or record.get("choice")
+    colour = ("systemRedColor" if error else "systemBlueColor" if entry.get("status") in BUSY
+              else STATUS_COLOURS.get(entry.get("status"), "secondaryLabelColor"))
     fields = {
         "pr": {"enabled": True},
         "guidance": {"editable": True},
+        "reviewer": {"enabled": not active},
+        "effort": {"enabled": not active},
+        "modelBadge": {"text": f"Round model: {choice_label(last_choice)}" if last_choice else
+                       f"Default: {choice_label(DEFAULT_CHOICE)}"},
         "history": {"enabled": True},
         "repository": {"text": REPO},
         "detailTitle": {"text": title},
         "review": {"enabled": bool(pr) and not active and not reviewed},
         "rereview": {"enabled": reviewed and not active},
-        "status": {"text": error or status},
+        "status": {"text": error or status, "colour": colour},
         "findings": {"text": findings},
         "open": {"enabled": bool(link)},
         "copy": {"enabled": bool(report)},
@@ -348,6 +428,11 @@ def render(pr, record, *, fill=False, error="", selected="", dashboard=False):
     }
     if fill:
         fields["pr"]["text"] = pr
+    if pick:
+        # Show the PR's last reviewer so the next round continues in the same thread by default.
+        saved = record.get("choice") or DEFAULT_CHOICE
+        fields["reviewer"]["selected"] = saved["reviewer"]
+        fields["effort"]["selected"] = saved.get("effort") or DEFAULT_CHOICE["effort"]
     if dashboard:
         fields.update(history_fields(selected))
     return {
@@ -400,7 +485,7 @@ def activity_view(pr, record, selection, approval=None):
     return view
 
 
-def main(action, value, selection="", approval="", *, guidance=""):
+def main(action, value, selection="", approval="", *, guidance="", choice=None):
     if action == "auto" and not value:
         return {}
     if not REPO_SLUG.fullmatch(REPO):
@@ -409,26 +494,26 @@ def main(action, value, selection="", approval="", *, guidance=""):
         match = re.fullmatch(r"([1-9][0-9]{0,9}):(?:[a-f0-9]{32}|saved|latest)", value)
         if not match or value == selection:
             return {}
-        return render(match[1], read_record(match[1]), fill=True, selected=value)
+        return render(match[1], read_record(match[1]), fill=True, selected=value, pick=True)
     pr = selected_number(value) if action in ("init", "auto") else number(value)
     selection_error = "Select one PR link from the configured repository."
     if action == "init":
         if value:
             if not pr:
                 return render("", {}, error=selection_error, dashboard=True)
-            view = render(pr, read_record(pr), fill=True, error="Opening review…", dashboard=True)
-            for field in ("pr", "history", "review", "rereview"):
+            view = render(pr, read_record(pr), fill=True, error="Opening review…", dashboard=True, pick=True)
+            for field in ("pr", "history", "review", "rereview", "reviewer", "effort"):
                 view["update"]["ids"][field]["enabled"] = False
             view["update"]["ids"]["guidance"]["editable"] = False
             view["pulse"]["interval"] = 0
             return view
         if selection:
             pr = number(selection)
-            return render(pr, read_record(pr), fill=True, dashboard=True,
+            return render(pr, read_record(pr), fill=True, dashboard=True, pick=True,
                           error="Enter a PR number or URL from the configured repository." if not pr else "")
         records = saved_records()
         pr = max(records, key=lambda key: records[key][0], default="")
-        return render(pr, read_record(pr), fill=True, dashboard=True)
+        return render(pr, read_record(pr), fill=True, dashboard=True, pick=True)
     if not pr:
         error = selection_error if action == "auto" else "Enter a PR number or URL from the configured repository."
         return render("", {}, error=error if value.strip() else "", dashboard=True)
@@ -439,7 +524,7 @@ def main(action, value, selection="", approval="", *, guidance=""):
     if action == "activity" and record.get("status") not in BUSY:
         return activity_view(pr, record, selection)
     if action == "select" or (action == "poll" and record.get("status") not in BUSY):
-        return render(pr, record, selected=selection, dashboard=True)
+        return render(pr, record, selected=selection, dashboard=True, pick=action == "select")
 
     DATA.mkdir(parents=True, exist_ok=True)
     with (DATA / f"{pr}.lock").open("w") as lock:
@@ -458,8 +543,11 @@ def main(action, value, selection="", approval="", *, guidance=""):
                 return {}
             if action == "auto" and record.get("status") not in BUSY:
                 action = "rereview" if record.get("reviewed_head") else "review"
+                choice = record.get("choice")
+            elif action in ("review", "rereview"):
+                choice = make_choice(*(choice or ("", "")))
             if action in ("review", "rereview"):
-                launch(pr, action, record, guidance)
+                launch(pr, action, record, guidance, choice)
                 view = render(pr, record, selected=selection, dashboard=True)
                 view["update"]["ids"]["guidance"]["text"] = ""
                 return view
@@ -472,9 +560,12 @@ def main(action, value, selection="", approval="", *, guidance=""):
 
 if __name__ == "__main__":
     try:
-        action, value, selection, approval = (sys.argv[1:] + [""] * 4)[:4]
-        output = (main(action, value, guidance=selection) if action in ("review", "rereview")
-                  else main(action, value, selection, approval))
+        action, value, selection, approval, effort = (sys.argv[1:] + [""] * 5)[:5]
+        if action in ("review", "rereview"):
+            # Arguments: action, PR, guidance, reviewer picker value, effort picker value.
+            output = main(action, value, guidance=selection, choice=(approval, effort))
+        else:
+            output = main(action, value, selection, approval)
         print(json.dumps(output))
     except (ReviewError, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
         print(json.dumps(render("", {}, error=str(error))))

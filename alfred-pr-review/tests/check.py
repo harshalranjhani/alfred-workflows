@@ -33,8 +33,29 @@ def check():
     ui = json.loads(SOURCE.with_name("ui.json").read_text())
     assert ui["variablesconfig"]["review_selection"]["src"] == "variable"
     assert ui["variablesconfig"]["keyword_pr"]["src"] == "args[0]"
+
+    def component(node, id):
+        if node.get("id") == id:
+            return node
+        return next(filter(None, (component(child, id) for child in node.get("components", []))), None)
+
+    pickers = {id: component(ui["window"]["root"], id) for id in ("reviewer", "effort")}
+    assert {item["value"] for item in pickers["reviewer"]["items"] if "value" in item} == set(review.MODELS)
+    assert [item["value"] for item in pickers["effort"]["items"]] == list(review.EFFORTS)
+    assert pickers["reviewer"]["selected"] == review.DEFAULT_CHOICE["reviewer"]
+    assert pickers["effort"]["selected"] == review.DEFAULT_CHOICE["effort"]
     for action in ("review", "rereview"):
-        assert ui["variables"][f"{action}_action"][-1]["args"] == [action, "{value:pr.text}", "{value:guidance.text}"]
+        assert ui["variables"][f"{action}_action"][-1]["args"] == [
+            action, "{value:pr.text}", "{value:guidance.text}",
+            "{value:reviewer.selected.value}", "{value:effort.selected.value}"]
+    assert review.make_choice("", "") == review.DEFAULT_CHOICE
+    assert review.make_choice("cursor/composer-2.5", "high") == {"reviewer": "cursor/composer-2.5", "effort": ""}
+    for reviewer, effort in (("cursor/grok-4.7", "max"), ("codex/unknown", "low"), ("codex/gpt-6.2-sol", "ultra")):
+        try:
+            review.make_choice(reviewer, effort)
+        except review.ReviewError:
+            continue
+        raise AssertionError((reviewer, effort))
     assert any(event["triggers"] == "launched" and
                event["action"]["args"] == ["auto", "{var:review_selection}"]
                for event in ui["window"]["root"]["events"])
@@ -71,9 +92,11 @@ def check():
             ref.touch()
         run_id = "run-1"
         sent = []
+        starts = []
+        expected = {"provider": "codex", "model": "gpt-6.2-sol", "option": "reasoningEffort=medium"}
         thread = {
             "providerInstanceId": "codex", "model": "gpt-6.2-sol",
-            "worktreePath": str(worktree), "link": "t3-thread://v2/environment/thread",
+            "worktreePath": "", "link": "t3-thread://v2/environment/thread",
             "status": "running", "activeRunId": run_id, "latestRunId": run_id,
         }
 
@@ -94,14 +117,17 @@ def check():
                 ]}
             sent.append(stdin)
             if action == "start":
-                assert args[args.index("--provider") + 1] == "codex"
-                assert args[args.index("--model") + 1] == "gpt-6.2-sol"
-                assert args[args.index("--option") + 1] == "reasoningEffort=medium"
+                starts.append(args)
+                assert args[args.index("--provider") + 1] == expected["provider"]
+                assert args[args.index("--model") + 1] == expected["model"]
+                assert args[args.index("--option") + 1] == expected["option"]
                 assert args[args.index("--worktree") + 1] == head
-                git(repo, "worktree", "add", "-b", args[args.index("--branch") + 1], str(worktree), head)
+                path = root / f"worktree-{len(starts)}"
+                git(repo, "worktree", "add", "-b", args[args.index("--branch") + 1], str(path), head)
+                thread.update(providerInstanceId=expected["provider"], model=expected["model"], worktreePath=str(path))
             else:
                 assert action == "send" and args[0] == "thread"
-                assert git(worktree, "rev-parse", "HEAD") == head
+                assert git(thread["worktreePath"], "rev-parse", "HEAD") == head
             return {"threadId": "thread", "runId": run_id, "link": thread["link"]}
 
         with patch.multiple(review, REPO="example/repo", PROJECT=repo, DATA=root / "state", REFERENCES=refs[:2], SKILL=refs[2],
@@ -139,6 +165,8 @@ def check():
             assert review.read_record("42")["reviewed_head"] == first_head
             head = commit("pr", "updated")
             run_id = "run-2"
+            worktree = Path(thread["worktreePath"])
+            assert review.main("select", "#42")["update"]["ids"]["reviewer"]["selected"] == "codex/gpt-6.2-sol"
             (worktree / "untracked").touch()
             second_guidance = "Recheck only the case where both workers are waiting."
             result = review.main("rereview", "42", guidance=second_guidance)
@@ -156,16 +184,36 @@ def check():
             assert review.read_record("42")["thread"] == "thread"
             assert review.read_record("42")["reviewed_head"] == head
             assert git(repo, "rev-parse", "HEAD") == base
+            assert len(starts) == 1
+
+            # A different reviewer starts a new thread that carries the previous report.
+            run_id = "run-3"
+            expected.update(provider="claudeAgent", model="claude-opus-5-5", option="effort=high")
+            third = review.main("rereview", "42", choice=("claudeAgent/claude-opus-5-5", "high"))
+            assert third["pulse"]["interval"] == 2 and len(starts) == 2
+            assert "Findings for run-2" in sent[-1] and "new thread with a different reviewer model" in sent[-1]
+            assert "repo PR #42 re-review" in starts[-1]
+            record = review.read_record("42")
+            assert record["choice"] == {"reviewer": "claudeAgent/claude-opus-5-5", "effort": "high"}
+            assert record["rounds"][-1]["choice"] == record["choice"]
+            assert record["branch"] in starts[-1]
+            assert review.main("init", "", "42")["update"]["ids"]["reviewer"]["selected"] == "claudeAgent/claude-opus-5-5"
+            thread.update(status="completed", latestRunId=run_id)
+            assert review.main("poll", "42")["variables"]["report"] == "Findings for run-3"
+            assert review.main("select", "42")["update"]["ids"]["status"]["colour"] == "systemGreenColor"
+            assert len(sent) == 3
+            sent.pop()
 
             dashboard = review.main("init", "")
             fields = dashboard["update"]["ids"]
             assert fields["detailTitle"]["text"] == "PR #42 · Fix review target"
             rows = fields["history"]["data"]["src"]
-            assert [row["historyTitle.text"] for row in rows] == ["#42    Re-review", "#42    Review"]
+            assert [row["historyTitle.text"] for row in rows] == ["#42    Re-review"] * 2 + ["#42    Review"]
+            assert "Claude Opus 5.5" in rows[0]["historyMeta.text"]
             assert fields["countPrs"]["text"] == "1"
-            assert fields["countRounds"]["text"] == "2"
-            assert fields["countRereviews"]["text"] == "1"
-            previous = review.main("history", rows[1]["uid"], rows[0]["uid"])
+            assert fields["countRounds"]["text"] == "3"
+            assert fields["countRereviews"]["text"] == "2"
+            previous = review.main("history", rows[2]["uid"], rows[0]["uid"])
             assert previous["variables"]["report"] == "Findings for run-1-final"
             assert review.main("history", rows[0]["uid"], rows[0]["uid"]) == {}
             assert len(sent) == 2
@@ -178,10 +226,10 @@ def check():
             legacy = review.main("history", "43:saved")
             assert legacy["variables"]["report"] == "Older saved report"
             fields = review.history_fields("")
-            assert fields["countPrs"]["text"] == "2" and fields["countRounds"]["text"] == "3"
-            assert fields["countRereviews"]["text"] == "1"
-            assert len(fields["history"]["data"]["src"]) == 4
-    print("Keyword, review history, and both review rounds passed with one T3 thread per PR.")
+            assert fields["countPrs"]["text"] == "2" and fields["countRounds"]["text"] == "4"
+            assert fields["countRereviews"]["text"] == "2"
+            assert len(fields["history"]["data"]["src"]) == 5
+    print("Keyword, review history, and both review rounds passed, including a reviewer switch that starts a new thread.")
 
 
 def check_activity():

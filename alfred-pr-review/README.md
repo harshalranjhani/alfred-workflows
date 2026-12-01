@@ -1,6 +1,6 @@
 # PR Review for Alfred
 
-Start or repeat a GitHub pull request review from Alfred. New reviews use Codex GPT-6.2 Sol at Medium. T3 Code keeps a separate Git checkout for each pull request.
+Start or repeat a GitHub pull request review from Alfred. Choose the reviewer's provider, model and effort in the panel. The default is Codex GPT-6.2 Sol at Medium. T3 Code keeps a separate Git checkout for each pull request.
 
 ## Set up
 
@@ -28,7 +28,9 @@ Press ⌘↩ to review or ⌘⇧↩ to re-review. Press ⌘O to open the thread 
 
 Starting a review authorizes the reviewer to post findings with your GitHub account. Each inline finding starts with a priority from `[P0]` to `[P3]`. When a completed review has no actionable findings, the reviewer posts `LGTM` as a PR conversation comment. Use Approve PR to submit an approval.
 
-A re-review uses the settings saved in its T3 Code thread. If you re-review from an earlier version, set the thread to Codex GPT-6.2 Sol at Medium first.
+Choose Reviewer and Effort below the guidance box before you start a round. The panel shows the choice from the PR's last round, and History lists the model for each round. A re-review with the same reviewer and effort continues in the same T3 Code thread. If you change either one, the re-review starts a new thread and worktree with the previous report as context. T3 Code can't change a thread's model from the command line. Threads from earlier versions count as Medium effort.
+
+To add a model, edit `PROVIDERS` in `review.py` and the matching Reviewer picker items in `ui.json`. Run the tests to check that both lists match.
 
 ## Build and test
 

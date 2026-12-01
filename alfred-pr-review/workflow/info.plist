@@ -282,6 +282,6 @@ Review actions can post verified inline comments as you. Configure the GitHub re
 		</dict>
 	</array>
 	<key>version</key>
-	<string>1.4.0</string>
+	<string>1.5.0</string>
 </dict>
 </plist>
