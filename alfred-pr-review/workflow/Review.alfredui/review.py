@@ -27,7 +27,7 @@ SKILL = (HOME / ".codex/plugins/cache/mattpocock/mattpocock-skills/1.3.2"
          / "skills/engineering/code-review/SKILL.md")
 PROVIDER = "codex"
 MODEL = "gpt-6.2-sol"
-EFFORT = "reasoningEffort=high"
+EFFORT = "reasoningEffort=medium"
 BUSY = {"preparing", "queued", "starting", "running", "waiting", "submitted", "following"}
 ROUND_LABELS = {"review": "Review", "rereview": "Re-review", "saved": "Saved review"}
 STATUS_LABELS = {"waiting": "Needs input", "completed": "Complete", "failed": "Failed",
@@ -253,7 +253,7 @@ def launch(pr, action, record):
         if thread.get("activeRunId") or thread["status"] in BUSY:
             raise ReviewError("A review is already running. Open it in T3 if it needs input.")
         if (thread["providerInstanceId"], thread["model"]) != (PROVIDER, MODEL):
-            raise ReviewError("The review thread's model changed. Set it back to Codex GPT-6.2 Sol at high in T3.")
+            raise ReviewError("Set the review thread to Codex GPT-6.2 Sol at Medium in T3.")
 
     for path in (*REFERENCES, SKILL):
         if not path.is_file() or not os.access(path, os.R_OK):

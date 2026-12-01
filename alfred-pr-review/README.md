@@ -1,6 +1,6 @@
 # PR Review for Alfred
 
-Start or repeat a GitHub pull request review from Alfred. T3 Code runs Codex GPT-6.2 Sol at high and keeps a separate Git checkout for each pull request.
+Start or repeat a GitHub pull request review from Alfred. New reviews use Codex GPT-6.2 Sol at Medium. T3 Code keeps a separate Git checkout for each pull request.
 
 ## Set up
 
@@ -24,7 +24,7 @@ After a completed review of the current commit, Activity checks for new inline f
 
 Press ⌘↩ to review or ⌘⇧↩ to re-review. Press ⌘O to open the thread in T3 Code or ⌘⇧C to copy the displayed findings.
 
-Starting a review authorizes the reviewer to post verified, important inline comments with your GitHub account. Keep the review thread on the configured model and effort. A re-review uses the thread's existing settings.
+Starting a review authorizes the reviewer to post verified, important inline comments with your GitHub account. A re-review uses the settings saved in its T3 Code thread. If you re-review from an earlier version, set the thread to Codex GPT-6.2 Sol at Medium first.
 
 ## Build and test
 

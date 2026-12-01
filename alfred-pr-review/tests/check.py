@@ -94,7 +94,7 @@ def check():
             if action == "start":
                 assert args[args.index("--provider") + 1] == "codex"
                 assert args[args.index("--model") + 1] == "gpt-6.2-sol"
-                assert args[args.index("--option") + 1] == "reasoningEffort=high"
+                assert args[args.index("--option") + 1] == "reasoningEffort=medium"
                 assert args[args.index("--worktree") + 1] == head
                 git(repo, "worktree", "add", "-b", args[args.index("--branch") + 1], str(worktree), head)
             else:

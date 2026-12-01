@@ -211,7 +211,7 @@
                 },
                 {
                   "type": "label",
-                  "text": "Codex · GPT-6.2 Sol · High",
+                  "text": "Codex · GPT-6.2 Sol · Medium",
                   "colour": "secondaryLabelColor",
                   "font": {
                     "size": 11
