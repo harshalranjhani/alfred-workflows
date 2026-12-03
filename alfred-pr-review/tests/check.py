@@ -287,34 +287,67 @@ def check_activity():
         assert "Reply on another review" in report and "Submitted a review summary" in report
         assert report.index("Submitted a review summary") < report.index("No inline findings posted by you")
         assert "No inline findings posted by you" in report and fields["approve"]["enabled"]
+        assert fields["status"]["text"] == "Ready to approve as @reviewer"
         token = variables["approval_token"]
-        assert token == f"reviewer:{head}" and not posts
+        assert token.startswith(f"reviewer:{head}:") and not posts
+        assert head[:8] in variables["approval_note"]
 
+        # Approve is available from the Report view whenever a PR is selected.
+        assert review.main("select", "42")["update"]["ids"]["approve"]["enabled"]
+
+        # A token from before the commit moved is refused; the new commit shows as a warning.
         pull["headRefOid"] = "b" * 40
-        fields, _ = view("approve", token)
-        assert "New commits since review" in fields["findings"]["text"] and not fields["approve"]["enabled"]
+        fields, variables = view("approve", token)
+        assert "Something changed" in fields["findings"]["text"] and not posts
+        assert "New commits since your last review" in fields["findings"]["text"]
+        assert fields["approve"]["enabled"] and fields["status"]["colour"] == "systemOrangeColor"
+        # One click from Report stops at the warning, without approving.
+        fields, variables = view("approve")
+        assert "Check before approving" in fields["findings"]["text"] and not posts
         pull["headRefOid"] = head
-        threads.append(thread(comment(7, viewer, "New finding", "2026-01-03T09:00:01Z")))
-        fields, _ = view("approve", token)
-        assert "1 inline finding posted" in fields["findings"]["text"] and not fields["approve"]["enabled"]
-        threads.pop()
-        pull["viewerDidAuthor"] = True
-        assert not view("approve", token)[0]["approve"]["enabled"]
-        pull["viewerDidAuthor"] = False
-        assert not view("approve", f"other:{head}")[0]["approve"]["enabled"]
-        assert not view("approve")[0]["approve"]["enabled"] and not posts
 
+        # Posted findings are a warning, not a block, and a stale token can't skip them.
+        threads.append(thread(comment(7, viewer, "New finding", "2026-01-03T09:00:01Z")))
+        fields, variables = view("approve", token)
+        assert "Something changed" in fields["findings"]["text"] and not posts
+        assert "posted 1 inline finding" in fields["findings"]["text"]
+        warned = variables["approval_token"]
+        threads.pop()
+
+        pull["viewerDidAuthor"] = True
         fields, _ = view("approve", token)
+        assert not fields["approve"]["enabled"] and "your own PR" in fields["status"]["text"]
+        pull["viewerDidAuthor"] = False
+        pull["state"] = "MERGED"
+        fields, _ = view("approve", token)
+        assert not fields["approve"]["enabled"] and "merged" in fields["status"]["text"]
+        pull["state"] = "OPEN"
+        assert not posts
+
+        # With no warnings, one Approve from the Report view submits after the confirmation.
+        fields, _ = view("approve")
         assert "Approved on GitHub" in fields["findings"]["text"] and not fields["approve"]["enabled"]
-        assert not view("approve", token)[0]["approve"]["enabled"] and len(posts) == 1
+        assert len(posts) == 1 and fields["status"]["text"].startswith("Approved")
+        fields, _ = view("approve", token)
+        assert not fields["approve"]["enabled"] and "already approved" in fields["status"]["text"]
+        assert len(posts) == 1
+
+        # A second Approve after seeing the warnings goes through.
+        pull["reviews"]["nodes"].clear()
+        threads.append(thread(comment(7, viewer, "New finding", "2026-01-03T09:00:01Z")))
+        fields, variables = view("activity")
+        assert variables["approval_token"] == warned and "posted 1 inline finding" in variables["approval_note"]
+        fields, _ = view("approve", warned)
+        assert "Approved on GitHub" in fields["findings"]["text"] and len(posts) == 2
+        threads.pop()
         threads.clear()
         pull["comments"] = {"totalCount": 0, "nodes": []}
         pull["reviewMessages"]["nodes"] = []
         assert "No inline or discussion comments on this PR" in view()[0]["findings"]["text"]
         pull["reviewThreads"]["pageInfo"]["hasNextPage"] = True
         assert "GitHub activity unavailable" in view()[0]["findings"]["text"]
-        assert not view("approve", token)[0]["approve"]["enabled"] and len(posts) == 1
-    print("Activity and approval passed. Changed commits, posted findings and duplicate approval were blocked.")
+        assert not view("approve", token)[0]["approve"]["enabled"] and len(posts) == 2
+    print("Activity and approval passed. Warnings need a second look; closed, own and repeat approvals are blocked.")
 
 
 if __name__ == "__main__":

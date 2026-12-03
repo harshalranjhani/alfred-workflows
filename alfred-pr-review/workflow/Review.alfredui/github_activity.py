@@ -96,26 +96,31 @@ def round_comment_count(threads, entry):
 
 
 def eligibility(viewer, pull, threads, entries, busy):
+    """Return (blocker, warnings). A blocker stops approval; warnings need a second look first."""
     head = pull["headRefOid"]
     if not viewer or not re.fullmatch(r"[0-9a-f]{40}", head):
-        return "GitHub did not confirm the account and commit."
+        return "GitHub did not confirm the account and commit.", []
     if pull["state"] != "OPEN":
-        return "This PR is closed."
+        return f"This PR is {pull['state'].lower()}, so it can't be approved.", []
     if pull["viewerDidAuthor"]:
-        return "GitHub does not allow approval of your own PR."
+        return "GitHub does not allow approval of your own PR.", []
     if approved(pull, viewer):
-        return "You already approved this commit."
+        return "You already approved this commit.", []
     if busy:
-        return "A review is in progress."
+        return "A review is in progress. Approve after it finishes.", []
+    warnings = []
     latest = next((entry for entry in reversed(entries) if entry["status"] == "completed"), None)
-    if latest is None or latest["head"] != head:
-        return "Complete a review of the current commit to approve here."
-    count = round_comment_count(own_threads(threads, viewer), latest)
-    if count is None:
-        return "The saved review has no comment timestamps. Run a re-review to check."
-    if count:
-        return "This review posted inline findings."
-    return ""
+    if latest is None:
+        warnings.append("No completed review in Alfred.")
+    elif latest["head"] != head:
+        warnings.append(f"New commits since your last review (`{latest['head'][:8]}` → `{head[:8]}`).")
+    else:
+        count = round_comment_count(own_threads(threads, viewer), latest)
+        if count:
+            warnings.append(f"Your last review posted {count} inline finding{'s' if count != 1 else ''}.")
+        elif count is None:
+            warnings.append("The saved review has no comment timestamps, so posted findings weren't checked.")
+    return "", warnings
 
 
 def excerpt(text, limit=155):

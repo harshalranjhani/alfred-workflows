@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -423,7 +424,8 @@ def render(pr, record, *, fill=False, error="", selected="", dashboard=False, pi
         "copy": {"enabled": bool(report)},
         "activity": {"enabled": bool(pr)},
         "reportTab": {"enabled": False},
-        "approve": {"enabled": False, "tooltip": "Open Activity to check whether you can approve this PR"},
+        "approve": {"enabled": bool(pr) and not active,
+                    "tooltip": "Check GitHub, then approve the PR's current commit"},
         "github": {"enabled": bool(pr)},
     }
     if fill:
@@ -439,46 +441,72 @@ def render(pr, record, *, fill=False, error="", selected="", dashboard=False, pi
         "update": {"ids": fields},
         "variables": {"selected_pr": pr, "selected_round": selected, "thread_url": link, "report": report,
                       "github_url": f"https://github.com/{REPO}/pull/{pr}" if pr else "",
-                      "approval_token": "", "approval_short": "", "approval_viewer": ""},
+                      "approval_token": "",
+                      "approval_note": "Alfred checks GitHub first. If there are new commits or posted "
+                                       "findings, it shows them before approving."},
         "pulse": {"interval": 2 if active else 0},
     }
 
 
 def activity_view(pr, record, selection, approval=None):
+    """Show GitHub activity. With `approval`, approve if allowed.
+
+    An empty approval token comes from the Report view: approve right away when nothing needs
+    attention, otherwise show the warnings and let a second Approve go through. A token comes
+    from this view and is valid only while the account and commit stay the same.
+    """
     view = render(pr, record, selected=selection, fill=True)
     fields = view["update"]["ids"]
     fields["reportTab"]["enabled"] = True
+    fields["approve"]["enabled"] = False
     view["pulse"]["interval"] = 0
     message = ""
     token = ""
+    done = False
     try:
         viewer, pull, threads = github_activity.load(command, REPO, pr)
         entries = rounds(record)
         head = pull["headRefOid"]
-        reason = github_activity.eligibility(viewer, pull, threads, entries, record.get("status") in BUSY)
-        if not reason:
-            token = f"{viewer}:{head}"
+        blocker, warnings = github_activity.eligibility(viewer, pull, threads, entries, record.get("status") in BUSY)
+        # The token covers what you saw: account, commit and warnings.
+        current = f"{viewer}:{head}:{hashlib.sha1(json.dumps(warnings).encode()).hexdigest()[:8]}"
+        if not blocker:
+            token = current
             if approval is not None:
-                if not approval or approval != token:
-                    raise ReviewError("The PR commit or GitHub account changed. Refresh Activity before approving.")
-                result = github_activity.approve(command, REPO, pr, head)
-                pull["reviews"]["nodes"].append({"author": {"login": viewer}, "state": "APPROVED", "commit": {"oid": head}})
-                token = ""
-                message = github_activity.link({"url": result.get("html_url", "")}, "Approved on GitHub")
+                if approval and approval != current:
+                    message = "**Something changed since you checked.** Review the activity below and approve again."
+                elif approval or not warnings:
+                    result = github_activity.approve(command, REPO, pr, head)
+                    pull["reviews"]["nodes"].append({"author": {"login": viewer}, "state": "APPROVED",
+                                                     "commit": {"oid": head}})
+                    token, warnings, done = "", [], True
+                    message = github_activity.link({"url": result.get("html_url", "")}, "Approved on GitHub")
+                else:
+                    message = "**Check before approving.** Choose Approve PR again to approve anyway."
         markdown = github_activity.summarize(pull, viewer, threads, entries, record.get("reviewed_head"))
-        if reason:
-            markdown += f"\n\n{reason}"
-        if message:
-            markdown += f"\n\n{message}"
+        notes = [message] if message else []
+        notes += [f"⚠️ {warning}" for warning in warnings if token]
+        if blocker:
+            notes.append(f"**{blocker}**")
+        if notes:
+            markdown = "\n\n".join(notes) + "\n\n---\n\n" + markdown
         fields["detailTitle"]["text"] = f"PR #{pr} · {pull['title']}"
-        fields["status"]["text"] = reason or f"GitHub activity · @{viewer}"
+        fields["status"]["text"] = (f"Approved {head[:8]} as @{viewer}" if done else blocker or
+                                    (warnings[0].replace("`", "") if warnings else f"Ready to approve as @{viewer}"))
+        fields["status"]["colour"] = ("systemGreenColor" if done or not (blocker or warnings) else
+                                      "secondaryLabelColor" if blocker else "systemOrangeColor")
         fields["approve"]["enabled"] = bool(token)
-        fields["approve"]["tooltip"] = reason or "Approve the checked commit on GitHub"
-        view["variables"].update(approval_token=token, approval_short=head[:8], approval_viewer=viewer)
+        fields["approve"]["tooltip"] = ("You approved this commit." if done else
+                                        blocker or f"Approve commit {head[:8]} as @{viewer}")
+        note = f"Submit approval as @{viewer} for commit {head[:8]}."
+        if warnings:
+            note += " " + " ".join(warning.replace("`", "") for warning in warnings)
+        view["variables"].update(approval_token=token, approval_note=note)
     except (ReviewError, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
         headline = "Approval could not be confirmed" if approval is not None else "GitHub activity unavailable"
         markdown = f"**{headline}**\n\n{github_activity.excerpt(str(error), 450)}"
         fields["status"]["text"] = "Refresh Activity to try again"
+        fields["status"]["colour"] = "systemRedColor"
     fields["findings"]["text"] = markdown
     fields["copy"]["enabled"] = True
     view["variables"]["report"] = markdown

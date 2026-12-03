@@ -22,7 +22,7 @@ Select a round in History to read its findings. Filter by pull request number or
 
 Choose Activity to see the ten most recent GitHub comments, replies, and review summaries. The feed includes replies from any reviewer and links to the original comments. It shows whether inline threads are open, resolved, or outdated. The commit indicator shows when new code arrived after the last review. Choose Activity again to refresh.
 
-After a completed review of the current commit, Activity checks for new inline findings from your GitHub account. If it finds none, choose Approve PR and confirm. The workflow checks the account, comments, and commit again before it submits the approval. If approval is unavailable, read the reason below the activity feed. Choose Report to return to the saved findings.
+Choose Approve PR at any time and confirm. The workflow checks GitHub first. It won't approve a closed or merged PR, your own PR, a commit you already approved, or a PR with a review running. If nothing needs attention, it approves the PR's current commit. If there are new commits since your last review, your review posted inline findings, or no review has completed, Activity shows those warnings first. Choose Approve PR again to approve anyway. That second Approve goes through only if the account, commit and warnings haven't changed. Choose Report to return to the saved findings.
 
 Press ⌘↩ to review or ⌘⇧↩ to re-review. Press ⌘O to open the thread in T3 Code or ⌘⇧C to copy the displayed findings.
 

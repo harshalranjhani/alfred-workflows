@@ -127,8 +127,7 @@
     "selected_round": "",
     "github_url": "",
     "approval_token": "",
-    "approval_short": "",
-    "approval_viewer": ""
+    "approval_note": ""
   },
   "pulse": {
     "interval": 0,
@@ -797,7 +796,7 @@
                           "id": "approve",
                           "text": "Approve PR",
                           "enabled": false,
-                          "tooltip": "Approve the checked commit on GitHub",
+                          "tooltip": "Check GitHub, then approve the PR's current commit",
                           "events": [
                             {
                               "triggers": "actioned",
@@ -832,7 +831,8 @@
                                           "enabled": false
                                         },
                                         "status": {
-                                          "text": "Submitting approval…"
+                                          "text": "Checking GitHub…",
+                                          "colour": "systemBlueColor"
                                         }
                                       }
                                     }
@@ -852,7 +852,7 @@
                               ],
                               "confirm": {
                                 "message": "Approve PR #{var:selected_pr} on GitHub?",
-                                "informativetext": "Submit approval as @{var:approval_viewer} for commit {var:approval_short}.",
+                                "informativetext": "{var:approval_note}",
                                 "confirmbuttontext": "Approve PR",
                                 "cancelbuttontext": "Cancel"
                               }
