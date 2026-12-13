@@ -1,0 +1,1271 @@
+{
+  "bundleid": "local.harshal.cider.panel",
+  "variables": {
+    "track": "",
+    "tab": "lyrics",
+    "line": ""
+  },
+  "pulse": {
+    "interval": 1,
+    "intervalmode": "delay",
+    "src": "../cider",
+    "args": [
+      "ui",
+      "poll",
+      "{var:track}",
+      "{var:tab}",
+      "{var:line}"
+    ]
+  },
+  "window": {
+    "title": "Cider",
+    "size": {
+      "width": 860,
+      "height": 580
+    },
+    "root": {
+      "type": "view",
+      "layout": "border",
+      "padding": 20,
+      "spacing": 20,
+      "events": [
+        {
+          "triggers": "preload",
+          "action": {
+            "type": "script",
+            "src": "../cider",
+            "args": [
+              "ui",
+              "init",
+              "",
+              "",
+              "",
+              "{var:initial_tab}"
+            ]
+          }
+        }
+      ],
+      "components": [
+        {
+          "type": "view",
+          "layout": "inline",
+          "direction": "vertical",
+          "spacing": 6,
+          "components": [
+            {
+              "type": "imageview",
+              "id": "art",
+              "image": {
+                "type": "symbol",
+                "src": "music.note"
+              },
+              "cornerradius": 14,
+              "constraints": {
+                "size": {
+                  "width": 272,
+                  "height": 272
+                }
+              }
+            },
+            {
+              "type": "view",
+              "constraints": {
+                "size": {
+                  "width": 0,
+                  "height": 4
+                }
+              }
+            },
+            {
+              "type": "label",
+              "id": "title",
+              "text": "",
+              "colour": "labelColor",
+              "linebreak": "truncatetail",
+              "font": {
+                "size": 19,
+                "weight": "semibold"
+              },
+              "constraints": {
+                "stretch": "horizontal"
+              }
+            },
+            {
+              "type": "label",
+              "id": "artist",
+              "text": "",
+              "colour": "secondaryLabelColor",
+              "linebreak": "truncatetail",
+              "font": {
+                "size": 14,
+                "weight": "regular"
+              },
+              "constraints": {
+                "stretch": "horizontal"
+              }
+            },
+            {
+              "type": "label",
+              "id": "album",
+              "text": "",
+              "colour": "tertiaryLabelColor",
+              "linebreak": "truncatetail",
+              "font": {
+                "size": 12,
+                "weight": "regular"
+              },
+              "constraints": {
+                "stretch": "horizontal"
+              }
+            },
+            {
+              "type": "view",
+              "constraints": {
+                "size": {
+                  "width": 0,
+                  "height": 6
+                }
+              }
+            },
+            {
+              "type": "progress",
+              "id": "progress",
+              "progress": 0,
+              "constraints": {
+                "stretch": "horizontal"
+              }
+            },
+            {
+              "type": "view",
+              "layout": "border",
+              "components": [
+                {
+                  "type": "label",
+                  "id": "elapsed",
+                  "text": "0:00",
+                  "colour": "secondaryLabelColor",
+                  "font": {
+                    "size": 11,
+                    "weight": "medium"
+                  },
+                  "constraints": {
+                    "region": "left"
+                  }
+                },
+                {
+                  "type": "label",
+                  "id": "remaining",
+                  "text": "0:00",
+                  "colour": "secondaryLabelColor",
+                  "font": {
+                    "size": 11,
+                    "weight": "medium"
+                  },
+                  "constraints": {
+                    "region": "right"
+                  }
+                }
+              ],
+              "constraints": {
+                "stretch": "horizontal"
+              }
+            },
+            {
+              "type": "view",
+              "layout": "inline",
+              "direction": "horizontal",
+              "spacing": 14,
+              "components": [
+                {
+                  "type": "button",
+                  "id": "shuffle",
+                  "text": "",
+                  "image": {
+                    "type": "symbol",
+                    "src": "shuffle"
+                  },
+                  "bordered": false,
+                  "tooltip": "Shuffle · ⌘S",
+                  "contenttintcolour": "secondaryLabelColor",
+                  "constraints": {
+                    "size": {
+                      "width": 30,
+                      "height": 30
+                    }
+                  },
+                  "events": [
+                    {
+                      "triggers": "actioned",
+                      "action": {
+                        "type": "script",
+                        "src": "../cider",
+                        "args": [
+                          "ui",
+                          "shuffle",
+                          "{var:track}",
+                          "{var:tab}",
+                          "{var:line}"
+                        ]
+                      }
+                    }
+                  ],
+                  "shortcut": "⌘S"
+                },
+                {
+                  "type": "button",
+                  "id": "prev",
+                  "text": "",
+                  "image": {
+                    "type": "symbol",
+                    "src": "backward.fill"
+                  },
+                  "bordered": false,
+                  "tooltip": "Previous · ⌘←",
+                  "contenttintcolour": "labelColor",
+                  "constraints": {
+                    "size": {
+                      "width": 36,
+                      "height": 36
+                    }
+                  },
+                  "events": [
+                    {
+                      "triggers": "actioned",
+                      "action": {
+                        "type": "script",
+                        "src": "../cider",
+                        "args": [
+                          "ui",
+                          "previous",
+                          "{var:track}",
+                          "{var:tab}",
+                          "{var:line}"
+                        ]
+                      }
+                    }
+                  ],
+                  "shortcut": "⌘←"
+                },
+                {
+                  "type": "button",
+                  "id": "play",
+                  "text": "",
+                  "image": {
+                    "type": "symbol",
+                    "src": "play.fill"
+                  },
+                  "bordered": true,
+                  "tooltip": "Play/Pause · Space",
+                  "contenttintcolour": "labelColor",
+                  "constraints": {
+                    "size": {
+                      "width": 52,
+                      "height": 52
+                    }
+                  },
+                  "events": [
+                    {
+                      "triggers": "actioned",
+                      "action": {
+                        "type": "script",
+                        "src": "../cider",
+                        "args": [
+                          "ui",
+                          "playpause",
+                          "{var:track}",
+                          "{var:tab}",
+                          "{var:line}"
+                        ]
+                      }
+                    }
+                  ],
+                  "bordershape": "circle",
+                  "effect": "glass",
+                  "shortcut": "space"
+                },
+                {
+                  "type": "button",
+                  "id": "next",
+                  "text": "",
+                  "image": {
+                    "type": "symbol",
+                    "src": "forward.fill"
+                  },
+                  "bordered": false,
+                  "tooltip": "Next · ⌘→",
+                  "contenttintcolour": "labelColor",
+                  "constraints": {
+                    "size": {
+                      "width": 36,
+                      "height": 36
+                    }
+                  },
+                  "events": [
+                    {
+                      "triggers": "actioned",
+                      "action": {
+                        "type": "script",
+                        "src": "../cider",
+                        "args": [
+                          "ui",
+                          "next",
+                          "{var:track}",
+                          "{var:tab}",
+                          "{var:line}"
+                        ]
+                      }
+                    }
+                  ],
+                  "shortcut": "⌘→"
+                },
+                {
+                  "type": "button",
+                  "id": "repeat",
+                  "text": "",
+                  "image": {
+                    "type": "symbol",
+                    "src": "repeat"
+                  },
+                  "bordered": false,
+                  "tooltip": "Repeat · ⌘R",
+                  "contenttintcolour": "secondaryLabelColor",
+                  "constraints": {
+                    "size": {
+                      "width": 30,
+                      "height": 30
+                    }
+                  },
+                  "events": [
+                    {
+                      "triggers": "actioned",
+                      "action": {
+                        "type": "script",
+                        "src": "../cider",
+                        "args": [
+                          "ui",
+                          "repeat",
+                          "{var:track}",
+                          "{var:tab}",
+                          "{var:line}"
+                        ]
+                      }
+                    }
+                  ],
+                  "shortcut": "⌘R"
+                }
+              ],
+              "constraints": {
+                "position": "centre"
+              }
+            },
+            {
+              "type": "view",
+              "layout": "inline",
+              "direction": "horizontal",
+              "spacing": 8,
+              "components": [
+                {
+                  "type": "button",
+                  "id": "volDown",
+                  "text": "",
+                  "image": {
+                    "type": "symbol",
+                    "src": "speaker.fill"
+                  },
+                  "bordered": false,
+                  "tooltip": "Volume −10% · ⌘↓",
+                  "contenttintcolour": "secondaryLabelColor",
+                  "constraints": {
+                    "size": {
+                      "width": 22,
+                      "height": 22
+                    }
+                  },
+                  "events": [
+                    {
+                      "triggers": "actioned",
+                      "action": {
+                        "type": "script",
+                        "src": "../cider",
+                        "args": [
+                          "ui",
+                          "voldown",
+                          "{var:track}",
+                          "{var:tab}",
+                          "{var:line}"
+                        ]
+                      }
+                    }
+                  ],
+                  "shortcut": "⌘↓"
+                },
+                {
+                  "type": "view",
+                  "layout": "inline",
+                  "direction": "vertical",
+                  "spacing": 8,
+                  "components": [
+                    {
+                      "type": "progress",
+                      "id": "volume",
+                      "progress": 0,
+                      "constraints": {
+                        "stretch": "horizontal"
+                      }
+                    }
+                  ],
+                  "constraints": {
+                    "size": {
+                      "width": 150
+                    },
+                    "position": "centre"
+                  }
+                },
+                {
+                  "type": "button",
+                  "id": "volUp",
+                  "text": "",
+                  "image": {
+                    "type": "symbol",
+                    "src": "speaker.wave.3.fill"
+                  },
+                  "bordered": false,
+                  "tooltip": "Volume +10% · ⌘↑",
+                  "contenttintcolour": "secondaryLabelColor",
+                  "constraints": {
+                    "size": {
+                      "width": 22,
+                      "height": 22
+                    }
+                  },
+                  "events": [
+                    {
+                      "triggers": "actioned",
+                      "action": {
+                        "type": "script",
+                        "src": "../cider",
+                        "args": [
+                          "ui",
+                          "volup",
+                          "{var:track}",
+                          "{var:tab}",
+                          "{var:line}"
+                        ]
+                      }
+                    }
+                  ],
+                  "shortcut": "⌘↑"
+                },
+                {
+                  "type": "label",
+                  "id": "volLabel",
+                  "text": "",
+                  "colour": "secondaryLabelColor",
+                  "font": {
+                    "size": 11
+                  },
+                  "constraints": {
+                    "size": {
+                      "width": 34
+                    }
+                  }
+                }
+              ],
+              "constraints": {
+                "position": "centre"
+              }
+            },
+            {
+              "type": "view",
+              "layout": "inline",
+              "direction": "horizontal",
+              "spacing": 22,
+              "components": [
+                {
+                  "type": "button",
+                  "id": "library",
+                  "text": "",
+                  "image": {
+                    "type": "symbol",
+                    "src": "plus"
+                  },
+                  "bordered": false,
+                  "tooltip": "Add to Library · ⌘L",
+                  "contenttintcolour": "secondaryLabelColor",
+                  "constraints": {
+                    "size": {
+                      "width": 30,
+                      "height": 30
+                    }
+                  },
+                  "events": [
+                    {
+                      "triggers": "actioned",
+                      "action": {
+                        "type": "script",
+                        "src": "../cider",
+                        "args": [
+                          "ui",
+                          "library",
+                          "{var:track}",
+                          "{var:tab}",
+                          "{var:line}"
+                        ]
+                      }
+                    }
+                  ],
+                  "shortcut": "⌘L"
+                },
+                {
+                  "type": "button",
+                  "id": "favorite",
+                  "text": "",
+                  "image": {
+                    "type": "symbol",
+                    "src": "heart"
+                  },
+                  "bordered": false,
+                  "tooltip": "Favorite · ⌘F",
+                  "contenttintcolour": "secondaryLabelColor",
+                  "constraints": {
+                    "size": {
+                      "width": 30,
+                      "height": 30
+                    }
+                  },
+                  "events": [
+                    {
+                      "triggers": "actioned",
+                      "action": {
+                        "type": "script",
+                        "src": "../cider",
+                        "args": [
+                          "ui",
+                          "favorite",
+                          "{var:track}",
+                          "{var:tab}",
+                          "{var:line}"
+                        ]
+                      }
+                    }
+                  ],
+                  "shortcut": "⌘F"
+                },
+                {
+                  "type": "button",
+                  "id": "autoplay",
+                  "text": "",
+                  "image": {
+                    "type": "symbol",
+                    "src": "infinity"
+                  },
+                  "bordered": false,
+                  "tooltip": "Autoplay · ⌘A",
+                  "contenttintcolour": "secondaryLabelColor",
+                  "constraints": {
+                    "size": {
+                      "width": 30,
+                      "height": 30
+                    }
+                  },
+                  "events": [
+                    {
+                      "triggers": "actioned",
+                      "action": {
+                        "type": "script",
+                        "src": "../cider",
+                        "args": [
+                          "ui",
+                          "autoplay",
+                          "{var:track}",
+                          "{var:tab}",
+                          "{var:line}"
+                        ]
+                      }
+                    }
+                  ],
+                  "shortcut": "⌘A"
+                },
+                {
+                  "type": "button",
+                  "id": "stop",
+                  "text": "",
+                  "image": {
+                    "type": "symbol",
+                    "src": "stop.fill"
+                  },
+                  "bordered": false,
+                  "tooltip": "Stop playback · ⌘.",
+                  "contenttintcolour": "secondaryLabelColor",
+                  "constraints": {
+                    "size": {
+                      "width": 30,
+                      "height": 30
+                    }
+                  },
+                  "events": [
+                    {
+                      "triggers": "actioned",
+                      "action": {
+                        "type": "script",
+                        "src": "../cider",
+                        "args": [
+                          "ui",
+                          "stop",
+                          "{var:track}",
+                          "{var:tab}",
+                          "{var:line}"
+                        ]
+                      }
+                    }
+                  ],
+                  "shortcut": "⌘."
+                }
+              ],
+              "constraints": {
+                "position": "centre"
+              }
+            }
+          ],
+          "constraints": {
+            "region": "left",
+            "size": {
+              "width": 272
+            }
+          }
+        },
+        {
+          "type": "view",
+          "layout": "border",
+          "spacing": 10,
+          "padding": 12,
+          "cornerradius": 14,
+          "background": {
+            "light": "#637E8512",
+            "dark": "#B4D6DF12"
+          },
+          "components": [
+            {
+              "type": "view",
+              "layout": "border",
+              "components": [
+                {
+                  "type": "view",
+                  "layout": "inline",
+                  "direction": "horizontal",
+                  "spacing": 4,
+                  "components": [
+                    {
+                      "type": "button",
+                      "id": "tabLyrics",
+                      "text": "Lyrics",
+                      "bordershape": "capsule",
+                      "bordered": false,
+                      "constraints": {
+                        "size": {
+                          "width": 76
+                        }
+                      },
+                      "shortcut": "⌘1",
+                      "tooltip": "Lyrics · ⌘1",
+                      "contenttintcolour": "secondaryLabelColor",
+                      "events": [
+                        {
+                          "triggers": "actioned",
+                          "action": {
+                            "type": "script",
+                            "src": "../cider",
+                            "args": [
+                              "ui",
+                              "tab:lyrics",
+                              "{var:track}",
+                              "{var:tab}",
+                              "{var:line}"
+                            ]
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "type": "button",
+                      "id": "tabQueue",
+                      "text": "Queue",
+                      "bordershape": "capsule",
+                      "bordered": false,
+                      "constraints": {
+                        "size": {
+                          "width": 76
+                        }
+                      },
+                      "shortcut": "⌘2",
+                      "tooltip": "Queue · ⌘2",
+                      "contenttintcolour": "secondaryLabelColor",
+                      "events": [
+                        {
+                          "triggers": "actioned",
+                          "action": {
+                            "type": "script",
+                            "src": "../cider",
+                            "args": [
+                              "ui",
+                              "tab:queue",
+                              "{var:track}",
+                              "{var:tab}",
+                              "{var:line}"
+                            ]
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "type": "button",
+                      "id": "tabInfo",
+                      "text": "Details",
+                      "bordershape": "capsule",
+                      "bordered": false,
+                      "constraints": {
+                        "size": {
+                          "width": 76
+                        }
+                      },
+                      "shortcut": "⌘3",
+                      "tooltip": "Details · ⌘3",
+                      "contenttintcolour": "secondaryLabelColor",
+                      "events": [
+                        {
+                          "triggers": "actioned",
+                          "action": {
+                            "type": "script",
+                            "src": "../cider",
+                            "args": [
+                              "ui",
+                              "tab:info",
+                              "{var:track}",
+                              "{var:tab}",
+                              "{var:line}"
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  ],
+                  "constraints": {
+                    "region": "left"
+                  }
+                },
+                {
+                  "type": "label",
+                  "id": "queueCount",
+                  "text": "",
+                  "colour": "tertiaryLabelColor",
+                  "font": {
+                    "size": 11
+                  },
+                  "constraints": {
+                    "region": "right",
+                    "position": "right"
+                  }
+                }
+              ],
+              "constraints": {
+                "region": "top"
+              }
+            },
+            {
+              "type": "view",
+              "layout": "border",
+              "components": [
+                {
+                  "type": "view",
+                  "layout": "border",
+                  "id": "lyricsPane",
+                  "spacing": 8,
+                  "components": [
+                    {
+                      "type": "dataview",
+                      "id": "lyricsList",
+                      "placeholder": "No synced lyrics for this track",
+                      "spacing": 2,
+                      "behaviour": {
+                        "selection": {
+                          "allowempty": true,
+                          "wrap": "none"
+                        }
+                      },
+                      "cell": {
+                        "height": 32,
+                        "root": {
+                          "type": "view",
+                          "layout": "border",
+                          "id": "lyricCell",
+                          "padding": 7,
+                          "cornerradius": 8,
+                          "components": [
+                            {
+                              "type": "label",
+                              "id": "lyricText",
+                              "text": "",
+                              "colour": "secondaryLabelColor",
+                              "linebreak": "truncatetail",
+                              "font": {
+                                "size": 14,
+                                "weight": "regular"
+                              },
+                              "constraints": {
+                                "region": "centre"
+                              }
+                            }
+                          ]
+                        },
+                        "init": {
+                          "lyricCell.background": null,
+                          "lyricText.colour": "secondaryLabelColor",
+                          "lyricText.font": {
+                            "size": 14,
+                            "weight": "regular"
+                          }
+                        },
+                        "selected": {
+                          "lyricCell.background": "alfredSelectedResultBackgroundColor",
+                          "lyricText.colour": "alfredSelectedResultTextColor",
+                          "lyricText.font": {
+                            "size": 15,
+                            "weight": "bold"
+                          }
+                        }
+                      },
+                      "data": {
+                        "type": "basic",
+                        "src": []
+                      },
+                      "events": [
+                        {
+                          "triggers": "doubleclicked",
+                          "action": {
+                            "type": "script",
+                            "src": "../cider",
+                            "args": [
+                              "ui",
+                              "lyric",
+                              "{var:track}",
+                              "{var:tab}",
+                              "{var:line}",
+                              "{value:self.selected.uid}"
+                            ]
+                          }
+                        }
+                      ],
+                      "constraints": {
+                        "region": "centre"
+                      }
+                    },
+                    {
+                      "type": "view",
+                      "layout": "border",
+                      "components": [
+                        {
+                          "type": "label",
+                          "text": "Double-click a line to jump to it",
+                          "colour": "tertiaryLabelColor",
+                          "font": {
+                            "size": 11
+                          },
+                          "constraints": {
+                            "region": "left"
+                          }
+                        },
+                        {
+                          "type": "button",
+                          "id": "copyLyric",
+                          "text": "Copy Line",
+                          "bordershape": "capsule",
+                          "shortcut": "⌘C",
+                          "tooltip": "Copy the highlighted line · ⌘C",
+                          "constraints": {
+                            "region": "right"
+                          },
+                          "events": [
+                            {
+                              "triggers": "actioned",
+                              "action": {
+                                "type": "script",
+                                "src": "../cider",
+                                "args": [
+                                  "ui",
+                                  "copy-lyric",
+                                  "{var:track}",
+                                  "{var:tab}",
+                                  "{var:line}",
+                                  "{value:lyricsList.selected.uid}"
+                                ]
+                              }
+                            }
+                          ]
+                        }
+                      ],
+                      "constraints": {
+                        "region": "bottom"
+                      }
+                    }
+                  ],
+                  "constraints": {
+                    "region": "centre"
+                  }
+                },
+                {
+                  "type": "view",
+                  "layout": "border",
+                  "id": "queuePane",
+                  "hidden": true,
+                  "spacing": 8,
+                  "components": [
+                    {
+                      "type": "dataview",
+                      "id": "queueList",
+                      "placeholder": "The queue is empty",
+                      "spacing": 2,
+                      "behaviour": {
+                        "selection": {
+                          "allowempty": true,
+                          "wrap": "vertical"
+                        }
+                      },
+                      "cell": {
+                        "height": 50,
+                        "root": {
+                          "type": "view",
+                          "layout": "border",
+                          "id": "queueCell",
+                          "spacing": 10,
+                          "padding": 7,
+                          "cornerradius": 8,
+                          "components": [
+                            {
+                              "type": "imageview",
+                              "id": "queueThumb",
+                              "cornerradius": 5,
+                              "image": {
+                                "type": "symbol",
+                                "src": "music.note"
+                              },
+                              "constraints": {
+                                "region": "left",
+                                "size": {
+                                  "width": 36,
+                                  "height": 36
+                                }
+                              }
+                            },
+                            {
+                              "type": "view",
+                              "layout": "inline",
+                              "direction": "vertical",
+                              "spacing": 2,
+                              "components": [
+                                {
+                                  "type": "label",
+                                  "id": "queueTitle",
+                                  "text": "",
+                                  "colour": "labelColor",
+                                  "linebreak": "truncatetail",
+                                  "font": {
+                                    "size": 13,
+                                    "weight": "semibold"
+                                  },
+                                  "constraints": {
+                                    "stretch": "horizontal"
+                                  }
+                                },
+                                {
+                                  "type": "label",
+                                  "id": "queueMeta",
+                                  "text": "",
+                                  "colour": "secondaryLabelColor",
+                                  "linebreak": "truncatetail",
+                                  "font": {
+                                    "size": 11,
+                                    "weight": "regular"
+                                  },
+                                  "constraints": {
+                                    "stretch": "horizontal"
+                                  }
+                                }
+                              ],
+                              "constraints": {
+                                "region": "centre"
+                              }
+                            },
+                            {
+                              "type": "imageview",
+                              "id": "queueNow",
+                              "image": {
+                                "type": "symbol",
+                                "src": "speaker.wave.2.fill"
+                              },
+                              "hidden": true,
+                              "constraints": {
+                                "region": "right",
+                                "size": {
+                                  "width": 16,
+                                  "height": 16
+                                }
+                              }
+                            }
+                          ]
+                        },
+                        "init": {
+                          "queueCell.background": null,
+                          "queueTitle.colour": "labelColor",
+                          "queueMeta.colour": "secondaryLabelColor"
+                        },
+                        "selected": {
+                          "queueCell.background": "alfredSelectedResultBackgroundColor",
+                          "queueTitle.colour": "alfredSelectedResultTextColor",
+                          "queueMeta.colour": "alfredSelectedResultTextColor"
+                        }
+                      },
+                      "data": {
+                        "type": "basic",
+                        "src": []
+                      },
+                      "events": [
+                        {
+                          "triggers": "doubleclicked",
+                          "action": {
+                            "type": "script",
+                            "src": "../cider",
+                            "args": [
+                              "ui",
+                              "queue-play",
+                              "{var:track}",
+                              "{var:tab}",
+                              "{var:line}",
+                              "{value:self.selected.uid}"
+                            ]
+                          }
+                        }
+                      ],
+                      "constraints": {
+                        "region": "centre"
+                      }
+                    },
+                    {
+                      "type": "view",
+                      "layout": "border",
+                      "components": [
+                        {
+                          "type": "view",
+                          "layout": "inline",
+                          "direction": "horizontal",
+                          "spacing": 6,
+                          "components": [
+                            {
+                              "type": "button",
+                              "id": "queuePlay",
+                              "text": "Play",
+                              "bordershape": "capsule",
+                              "tooltip": "Play the selected track · ↩",
+                              "events": [
+                                {
+                                  "triggers": "actioned",
+                                  "action": {
+                                    "type": "script",
+                                    "src": "../cider",
+                                    "args": [
+                                      "ui",
+                                      "queue-play",
+                                      "{var:track}",
+                                      "{var:tab}",
+                                      "{var:line}",
+                                      "{value:queueList.selected.uid}"
+                                    ]
+                                  }
+                                }
+                              ],
+                              "shortcut": "↩"
+                            },
+                            {
+                              "type": "button",
+                              "id": "queueUp",
+                              "text": "Move Up",
+                              "bordershape": "capsule",
+                              "tooltip": "Move up · ⌥↑",
+                              "events": [
+                                {
+                                  "triggers": "actioned",
+                                  "action": {
+                                    "type": "script",
+                                    "src": "../cider",
+                                    "args": [
+                                      "ui",
+                                      "queue-up",
+                                      "{var:track}",
+                                      "{var:tab}",
+                                      "{var:line}",
+                                      "{value:queueList.selected.uid}"
+                                    ]
+                                  }
+                                }
+                              ],
+                              "shortcut": "⌥↑"
+                            },
+                            {
+                              "type": "button",
+                              "id": "queueDown",
+                              "text": "Move Down",
+                              "bordershape": "capsule",
+                              "tooltip": "Move down · ⌥↓",
+                              "events": [
+                                {
+                                  "triggers": "actioned",
+                                  "action": {
+                                    "type": "script",
+                                    "src": "../cider",
+                                    "args": [
+                                      "ui",
+                                      "queue-down",
+                                      "{var:track}",
+                                      "{var:tab}",
+                                      "{var:line}",
+                                      "{value:queueList.selected.uid}"
+                                    ]
+                                  }
+                                }
+                              ],
+                              "shortcut": "⌥↓"
+                            },
+                            {
+                              "type": "button",
+                              "id": "queueRemove",
+                              "text": "Remove",
+                              "bordershape": "capsule",
+                              "tooltip": "Remove from the queue · ⌘⌫",
+                              "events": [
+                                {
+                                  "triggers": "actioned",
+                                  "action": {
+                                    "type": "script",
+                                    "src": "../cider",
+                                    "args": [
+                                      "ui",
+                                      "queue-remove",
+                                      "{var:track}",
+                                      "{var:tab}",
+                                      "{var:line}",
+                                      "{value:queueList.selected.uid}"
+                                    ]
+                                  }
+                                }
+                              ],
+                              "shortcut": "⌘⌫"
+                            }
+                          ],
+                          "constraints": {
+                            "region": "left"
+                          }
+                        },
+                        {
+                          "type": "button",
+                          "id": "queueClear",
+                          "text": "Clear Queue",
+                          "bordershape": "capsule",
+                          "tooltip": "Remove every track from the queue",
+                          "constraints": {
+                            "region": "right"
+                          },
+                          "events": [
+                            {
+                              "triggers": "actioned",
+                              "action": {
+                                "type": "script",
+                                "src": "../cider",
+                                "args": [
+                                  "ui",
+                                  "queue-clear",
+                                  "{var:track}",
+                                  "{var:tab}",
+                                  "{var:line}"
+                                ]
+                              },
+                              "confirm": {
+                                "message": "Clear the Cider queue?",
+                                "informativetext": "This removes every queued track.",
+                                "confirmbuttontext": "Clear Queue",
+                                "cancelbuttontext": "Cancel"
+                              }
+                            }
+                          ]
+                        }
+                      ],
+                      "constraints": {
+                        "region": "bottom"
+                      }
+                    }
+                  ],
+                  "constraints": {
+                    "region": "centre"
+                  }
+                },
+                {
+                  "type": "view",
+                  "layout": "border",
+                  "id": "infoPane",
+                  "hidden": true,
+                  "components": [
+                    {
+                      "type": "markdownarea",
+                      "id": "infoText",
+                      "background": null,
+                      "autoadjustcontentinsets": false,
+                      "behaviour": {
+                        "mode": "replace",
+                        "scroll": "start"
+                      },
+                      "constraints": {
+                        "region": "centre"
+                      }
+                    }
+                  ],
+                  "constraints": {
+                    "region": "centre"
+                  }
+                }
+              ],
+              "constraints": {
+                "region": "centre"
+              }
+            }
+          ],
+          "constraints": {
+            "region": "centre"
+          }
+        },
+        {
+          "type": "label",
+          "id": "status",
+          "text": "",
+          "colour": "secondaryLabelColor",
+          "font": {
+            "size": 11
+          },
+          "linebreak": "truncatetail",
+          "constraints": {
+            "region": "bottom",
+            "stretch": "horizontal"
+          }
+        }
+      ]
+    }
+  },
+  "variablesconfig": {
+    "cider_token": {
+      "src": "variable",
+      "default": "",
+      "scriptenv": true
+    },
+    "initial_tab": {
+      "src": "args[0]",
+      "default": "lyrics"
+    }
+  }
+}
