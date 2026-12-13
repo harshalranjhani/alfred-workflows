@@ -3,7 +3,13 @@
   "variables": {
     "track": "",
     "tab": "lyrics",
-    "line": ""
+    "line": "",
+    "stamp": "0",
+    "vol": "",
+    "auto": "",
+    "sig": "",
+    "pace": "1",
+    "have": ""
   },
   "pulse": {
     "interval": 1,
@@ -14,7 +20,13 @@
       "poll",
       "{var:track}",
       "{var:tab}",
-      "{var:line}"
+      "{var:line}",
+      "{var:stamp}",
+      "{var:vol}",
+      "{var:auto}",
+      "{var:sig}",
+      "{var:pace}",
+      "{var:have}"
     ]
   },
   "window": {
@@ -37,11 +49,39 @@
             "args": [
               "ui",
               "init",
-              "",
-              "",
-              "",
+              "{var:track}",
+              "{var:tab}",
+              "{var:line}",
+              "{var:stamp}",
+              "{var:vol}",
+              "{var:auto}",
+              "{var:sig}",
+              "{var:pace}",
+              "{var:have}",
               "{var:initial_tab}"
             ]
+          }
+        },
+        {
+          "triggers": "launched",
+          "action": {
+            "type": "script",
+            "src": "../cider",
+            "args": [
+              "ui",
+              "load",
+              "{var:track}",
+              "{var:tab}",
+              "{var:line}",
+              "{var:stamp}",
+              "{var:vol}",
+              "{var:auto}",
+              "{var:sig}",
+              "{var:pace}",
+              "{var:have}",
+              ""
+            ],
+            "async": true
           }
         }
       ],
@@ -204,7 +244,14 @@
                           "shuffle",
                           "{var:track}",
                           "{var:tab}",
-                          "{var:line}"
+                          "{var:line}",
+                          "{var:stamp}",
+                          "{var:vol}",
+                          "{var:auto}",
+                          "{var:sig}",
+                          "{var:pace}",
+                          "{var:have}",
+                          ""
                         ]
                       }
                     }
@@ -239,7 +286,14 @@
                           "previous",
                           "{var:track}",
                           "{var:tab}",
-                          "{var:line}"
+                          "{var:line}",
+                          "{var:stamp}",
+                          "{var:vol}",
+                          "{var:auto}",
+                          "{var:sig}",
+                          "{var:pace}",
+                          "{var:have}",
+                          ""
                         ]
                       }
                     }
@@ -274,7 +328,14 @@
                           "playpause",
                           "{var:track}",
                           "{var:tab}",
-                          "{var:line}"
+                          "{var:line}",
+                          "{var:stamp}",
+                          "{var:vol}",
+                          "{var:auto}",
+                          "{var:sig}",
+                          "{var:pace}",
+                          "{var:have}",
+                          ""
                         ]
                       }
                     }
@@ -311,7 +372,14 @@
                           "next",
                           "{var:track}",
                           "{var:tab}",
-                          "{var:line}"
+                          "{var:line}",
+                          "{var:stamp}",
+                          "{var:vol}",
+                          "{var:auto}",
+                          "{var:sig}",
+                          "{var:pace}",
+                          "{var:have}",
+                          ""
                         ]
                       }
                     }
@@ -346,7 +414,14 @@
                           "repeat",
                           "{var:track}",
                           "{var:tab}",
-                          "{var:line}"
+                          "{var:line}",
+                          "{var:stamp}",
+                          "{var:vol}",
+                          "{var:auto}",
+                          "{var:sig}",
+                          "{var:pace}",
+                          "{var:have}",
+                          ""
                         ]
                       }
                     }
@@ -392,7 +467,14 @@
                           "voldown",
                           "{var:track}",
                           "{var:tab}",
-                          "{var:line}"
+                          "{var:line}",
+                          "{var:stamp}",
+                          "{var:vol}",
+                          "{var:auto}",
+                          "{var:sig}",
+                          "{var:pace}",
+                          "{var:have}",
+                          ""
                         ]
                       }
                     }
@@ -449,7 +531,14 @@
                           "volup",
                           "{var:track}",
                           "{var:tab}",
-                          "{var:line}"
+                          "{var:line}",
+                          "{var:stamp}",
+                          "{var:vol}",
+                          "{var:auto}",
+                          "{var:sig}",
+                          "{var:pace}",
+                          "{var:have}",
+                          ""
                         ]
                       }
                     }
@@ -509,7 +598,14 @@
                           "library",
                           "{var:track}",
                           "{var:tab}",
-                          "{var:line}"
+                          "{var:line}",
+                          "{var:stamp}",
+                          "{var:vol}",
+                          "{var:auto}",
+                          "{var:sig}",
+                          "{var:pace}",
+                          "{var:have}",
+                          ""
                         ]
                       }
                     }
@@ -544,7 +640,14 @@
                           "favorite",
                           "{var:track}",
                           "{var:tab}",
-                          "{var:line}"
+                          "{var:line}",
+                          "{var:stamp}",
+                          "{var:vol}",
+                          "{var:auto}",
+                          "{var:sig}",
+                          "{var:pace}",
+                          "{var:have}",
+                          ""
                         ]
                       }
                     }
@@ -579,7 +682,14 @@
                           "autoplay",
                           "{var:track}",
                           "{var:tab}",
-                          "{var:line}"
+                          "{var:line}",
+                          "{var:stamp}",
+                          "{var:vol}",
+                          "{var:auto}",
+                          "{var:sig}",
+                          "{var:pace}",
+                          "{var:have}",
+                          ""
                         ]
                       }
                     }
@@ -614,7 +724,14 @@
                           "stop",
                           "{var:track}",
                           "{var:tab}",
-                          "{var:line}"
+                          "{var:line}",
+                          "{var:stamp}",
+                          "{var:vol}",
+                          "{var:auto}",
+                          "{var:sig}",
+                          "{var:pace}",
+                          "{var:have}",
+                          ""
                         ]
                       }
                     }
@@ -680,7 +797,14 @@
                               "tab:lyrics",
                               "{var:track}",
                               "{var:tab}",
-                              "{var:line}"
+                              "{var:line}",
+                              "{var:stamp}",
+                              "{var:vol}",
+                              "{var:auto}",
+                              "{var:sig}",
+                              "{var:pace}",
+                              "{var:have}",
+                              ""
                             ]
                           }
                         }
@@ -711,7 +835,14 @@
                               "tab:queue",
                               "{var:track}",
                               "{var:tab}",
-                              "{var:line}"
+                              "{var:line}",
+                              "{var:stamp}",
+                              "{var:vol}",
+                              "{var:auto}",
+                              "{var:sig}",
+                              "{var:pace}",
+                              "{var:have}",
+                              ""
                             ]
                           }
                         }
@@ -742,7 +873,14 @@
                               "tab:info",
                               "{var:track}",
                               "{var:tab}",
-                              "{var:line}"
+                              "{var:line}",
+                              "{var:stamp}",
+                              "{var:vol}",
+                              "{var:auto}",
+                              "{var:sig}",
+                              "{var:pace}",
+                              "{var:have}",
+                              ""
                             ]
                           }
                         }
@@ -850,6 +988,12 @@
                               "{var:track}",
                               "{var:tab}",
                               "{var:line}",
+                              "{var:stamp}",
+                              "{var:vol}",
+                              "{var:auto}",
+                              "{var:sig}",
+                              "{var:pace}",
+                              "{var:have}",
                               "{value:self.selected.uid}"
                             ]
                           }
@@ -896,6 +1040,12 @@
                                   "{var:track}",
                                   "{var:tab}",
                                   "{var:line}",
+                                  "{var:stamp}",
+                                  "{var:vol}",
+                                  "{var:auto}",
+                                  "{var:sig}",
+                                  "{var:pace}",
+                                  "{var:have}",
                                   "{value:lyricsList.selected.uid}"
                                 ]
                               }
@@ -1040,6 +1190,12 @@
                               "{var:track}",
                               "{var:tab}",
                               "{var:line}",
+                              "{var:stamp}",
+                              "{var:vol}",
+                              "{var:auto}",
+                              "{var:sig}",
+                              "{var:pace}",
+                              "{var:have}",
                               "{value:self.selected.uid}"
                             ]
                           }
@@ -1077,6 +1233,12 @@
                                       "{var:track}",
                                       "{var:tab}",
                                       "{var:line}",
+                                      "{var:stamp}",
+                                      "{var:vol}",
+                                      "{var:auto}",
+                                      "{var:sig}",
+                                      "{var:pace}",
+                                      "{var:have}",
                                       "{value:queueList.selected.uid}"
                                     ]
                                   }
@@ -1102,6 +1264,12 @@
                                       "{var:track}",
                                       "{var:tab}",
                                       "{var:line}",
+                                      "{var:stamp}",
+                                      "{var:vol}",
+                                      "{var:auto}",
+                                      "{var:sig}",
+                                      "{var:pace}",
+                                      "{var:have}",
                                       "{value:queueList.selected.uid}"
                                     ]
                                   }
@@ -1127,6 +1295,12 @@
                                       "{var:track}",
                                       "{var:tab}",
                                       "{var:line}",
+                                      "{var:stamp}",
+                                      "{var:vol}",
+                                      "{var:auto}",
+                                      "{var:sig}",
+                                      "{var:pace}",
+                                      "{var:have}",
                                       "{value:queueList.selected.uid}"
                                     ]
                                   }
@@ -1152,6 +1326,12 @@
                                       "{var:track}",
                                       "{var:tab}",
                                       "{var:line}",
+                                      "{var:stamp}",
+                                      "{var:vol}",
+                                      "{var:auto}",
+                                      "{var:sig}",
+                                      "{var:pace}",
+                                      "{var:have}",
                                       "{value:queueList.selected.uid}"
                                     ]
                                   }
@@ -1184,7 +1364,14 @@
                                   "queue-clear",
                                   "{var:track}",
                                   "{var:tab}",
-                                  "{var:line}"
+                                  "{var:line}",
+                                  "{var:stamp}",
+                                  "{var:vol}",
+                                  "{var:auto}",
+                                  "{var:sig}",
+                                  "{var:pace}",
+                                  "{var:have}",
+                                  ""
                                 ]
                               },
                               "confirm": {

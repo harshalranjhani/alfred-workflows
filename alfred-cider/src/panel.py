@@ -1,18 +1,22 @@
 """The Alfred 6 panel (Cider.alfredui/ui.json): player on the left, lyrics / queue / details on the right.
 
-Every button runs the helper (`../cider ui <command> <track> <tab> <line> [selection]`), which answers
-with JSON updates for the ids below. A one-second pulse keeps progress, play state and lyrics in sync.
+Every button runs the helper (`../cider ui <command> <state…> <selection>`), which answers with JSON
+updates for the ids below plus the variables that make up the state. Opening shows cached data at once
+(`init`, before the window appears) and fills in artwork, lyrics and queue thumbnails right after
+(`load`, asynchronously). A pulse keeps progress, play state and lyrics in sync: every second while
+playing, slower when paused or when Cider is closed, and resending only controls that changed.
 """
 
 HELPER = '../cider'
 ACCENT = 'systemPinkColor'
 TINT = {'light': '#637E8512', 'dark': '#B4D6DF12'}
-STATE = ['{var:track}', '{var:tab}', '{var:line}']
+# track id · tab · selected lyric line · when volume/autoplay were last read · volume · autoplay ·
+# signature of the controls last sent · current pulse interval · whether artwork (a) and lyrics (l) are shown
+STATE = ['{var:track}', '{var:tab}', '{var:line}', '{var:stamp}', '{var:vol}', '{var:auto}', '{var:sig}', '{var:pace}', '{var:have}']
 
 
 def run(command, selection=''):
-    args = ['ui', command, *STATE] + ([selection] if selection else [])
-    return {'type': 'script', 'src': HELPER, 'args': args}
+    return {'type': 'script', 'src': HELPER, 'args': ['ui', command, *STATE, selection]}
 
 
 def on(trigger, action):
@@ -194,14 +198,14 @@ status = {'type': 'label', 'id': 'status', 'text': '', 'colour': 'secondaryLabel
 
 UI = {
     'bundleid': 'local.harshal.cider.panel',
-    'variables': {'track': '', 'tab': 'lyrics', 'line': ''},
+    'variables': {'track': '', 'tab': 'lyrics', 'line': '', 'stamp': '0', 'vol': '', 'auto': '', 'sig': '', 'pace': '1', 'have': ''},
     'pulse': {'interval': 1, 'intervalmode': 'delay', 'src': HELPER, 'args': ['ui', 'poll', *STATE]},
     'window': {
         'title': 'Cider',
         'size': {'width': 860, 'height': 580},
         'root': {'type': 'view', 'layout': 'border', 'padding': 20, 'spacing': 20,
-                 'events': [on('preload', {'type': 'script', 'src': HELPER,
-                                           'args': ['ui', 'init', '', '', '', '{var:initial_tab}']})],
+                 'events': [on('preload', run('init', '{var:initial_tab}')),
+                            on('launched', {**run('load'), 'async': True})],
                  'components': [player, side, status]},
     },
     'variablesconfig': {

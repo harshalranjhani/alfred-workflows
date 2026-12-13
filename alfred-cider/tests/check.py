@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -26,6 +27,7 @@ STATE = {'playing': True, 'volume': 0.5, 'shuffle': 0, 'repeat': 0, 'autoplay': 
 LYRICS = [{'start': 0, 'end': 5, 'text': '', 'empty': True}, {'start': 5, 'end': 30, 'text': 'First line', 'empty': False},
           {'start': 30, 'end': 90, 'text': 'Second line', 'empty': False}, {'start': 90, 'end': 200, 'text': 'Third line', 'empty': False}]
 calls = []
+LYRICS_DELAY = [0]  # seconds Cider takes to answer a lyrics request
 
 
 class Cider(BaseHTTPRequestHandler):
@@ -50,6 +52,7 @@ class Cider(BaseHTTPRequestHandler):
         info = {'name': 'Current Song', 'artistName': 'Band B', 'albumName': 'Album', 'durationInMillis': 200000,
                 'currentPlaybackTime': 42.5, 'playParams': {'id': '200', 'kind': 'song'}, 'releaseDate': '2024-01-02',
                 'genreNames': ['Pop', 'Music'], 'inLibrary': False, 'inFavorites': False,
+                'shuffleMode': STATE['shuffle'], 'repeatMode': STATE['repeat'],
                 'url': 'https://music.apple.com/x', 'artwork': {'url': 'http://art.invalid/600x600bb.png'}}
         get = {
             '/api/v1/playback/now-playing': {'status': 'ok', 'info': info if STATE['loaded'] else {}},
@@ -61,6 +64,8 @@ class Cider(BaseHTTPRequestHandler):
             '/api/v1/playback/queue': QUEUE,
             '/api/v2/lyrics/200': {'data': {'id': '200', 'lines': LYRICS}},
         }
+        if path.startswith('/api/v2/lyrics/'):
+            time.sleep(LYRICS_DELAY[0])
         if method == 'GET' and path in get:
             return self.reply(200, get[path])
         if method == 'POST' and path.startswith('/api/v1/playback/'):
@@ -161,24 +166,87 @@ STATE['loaded'] = False
 assert items()['items'][0]['title'] == 'Nothing playing' and not items('seek 1:00')['items'][0]['valid']
 STATE['loaded'] = True
 
-# Panel
-view = json.loads(run('ui', 'init', '', '', '', 'queue').stdout)
-ids = view['update']['ids']
-assert view['variables'] == {'track': '200', 'tab': 'queue', 'line': 'l2'}, view['variables']
-assert ids['title']['text'] == 'Current Song' and ids['queuePane']['hidden'] is False and ids['lyricsPane']['hidden'] is True
-assert ids['queueList']['select'] == '1:200' and len(ids['queueList']['data']['src']) == 3
-assert ids['lyricsList']['data']['src'][0]['lyricText.text'] == '♪' and ids['play']['image']['src'] == 'pause.fill'
-assert abs(ids['progress']['progress'] - 42.5 / 200) < 1e-6
-poll = json.loads(run('ui', 'poll', '200', 'lyrics', 'l1').stdout)['update']['ids']
-assert poll['lyricsList'] == {'select': 'l2'} and 'title' not in poll
-assert 'lyricsList' not in json.loads(run('ui', 'poll', '200', 'lyrics', 'l2').stdout)['update']['ids']
+# Panel: ui <command> <track> <tab> <line> <stamp> <vol> <auto> <sig> <pace> <have> <selection>
+def ui(command, *, track='', tab='lyrics', line='', stamp='0', vol='', auto='', sig='', pace='1', have='', selection='', **extra):
+    result = run('ui', command, track, tab, line, stamp, vol, auto, sig, pace, have, selection, **extra)
+    return json.loads(result.stdout)
+
+def gets():
+    return sorted(path.rsplit('/', 1)[-1] for method, path, _ in calls if method == 'GET')
+
+panel_env = {'CIDER_CACHE_DIR': tempfile.mkdtemp()}
+# Opening uses only the cache: no lyrics, artwork or queue unless it opens on the queue.
 calls.clear()
-moved = json.loads(run('ui', 'queue-down', '200', 'queue', 'l2', '0:100').stdout)['update']['ids']
+view = ui('init', selection='lyrics', **panel_env)
+ids, variables = view['update']['ids'], view['variables']
+assert gets() == ['autoplay', 'is-playing', 'now-playing', 'volume'], gets()
+assert variables['track'] == '200' and variables['tab'] == 'lyrics' and variables['line'] == '' and float(variables['vol']) == STATE['volume']
+assert ids['title']['text'] == 'Current Song' and ids['art']['image'] == {'type': 'symbol', 'src': 'music.note'}
+assert ids['lyricsList']['placeholder'] == 'Loading lyrics…' and 'queueList' not in ids and variables['have'] == 'a'
+assert ids['play']['image']['src'] == 'pause.fill' and abs(ids['progress']['progress'] - 42.5 / 200) < 1e-6
+# Right after the window shows, `load` fetches what init left out, and only that.
+loaded = ui('load', **{**variables, **panel_env})
+lids = loaded['update']['ids']
+assert lids['lyricsList']['data']['src'][0]['lyricText.text'] == '♪' and lids['lyricsList']['select'] == 'l2'
+assert len(lids['queueList']['data']['src']) == 3 and 'title' not in lids and 'art' not in lids and 'play' not in lids
+variables = loaded['variables']
+assert variables['line'] == 'l2' and variables['have'] == 'al'
+again = ui('load', **{**variables, **panel_env})['update']['ids']  # everything shown already: just the queue
+assert 'lyricsList' not in again and 'art' not in again and 'queueList' in again, set(again)
+# Opening on the queue tab includes it straight away.
+view = ui('init', selection='queue', **panel_env)['update']['ids']
+assert view['queueList']['select'] == '1:200' and view['queuePane']['hidden'] is False and view['lyricsPane']['hidden'] is True
+assert view['lyricsList']['data']['src'][2]['lyricText.text'] == 'Second line'  # cached by load
+
+# Ticks: two requests, unchanged controls are left out, volume/autoplay are reread every 5 s.
+calls.clear()
+tick = ui('poll', **{**variables, 'line': 'l1'}, **panel_env)
+assert gets() == ['is-playing', 'now-playing'], gets()
+t = tick['update']['ids']
+assert t['lyricsList'] == {'select': 'l2'} and 'title' not in t and 'play' not in t and 'pulse' not in tick
+assert set(t) == {'progress', 'elapsed', 'remaining', 'lyricsList'}, set(t)
+assert 'lyricsList' not in ui('poll', **variables, **panel_env)['update']['ids']
+calls.clear()
+ui('poll', **{**variables, 'stamp': '1'}, **panel_env)
+assert gets() == ['autoplay', 'is-playing', 'now-playing', 'volume'], gets()
+# A change made in Cider itself shows up on the next tick.
+STATE['shuffle'] ^= 1
+t = ui('poll', **variables, **panel_env)['update']['ids']
+assert t['shuffle']['contenttintcolour'] == ('systemPinkColor' if STATE['shuffle'] else 'secondaryLabelColor'), t
+STATE['shuffle'] ^= 1
+# Paused: tick every 3 s, and back to 1 s when playing again.
+STATE['playing'] = False
+paused = ui('poll', **variables, **panel_env)
+assert paused['pulse'] == {'interval': 3} and paused['variables']['pace'] == '3' and paused['update']['ids']['play']['image']['src'] == 'play.fill'
+STATE['playing'] = True
+assert ui('poll', **{**variables, 'pace': '3'}, **panel_env)['pulse'] == {'interval': 1}
+
+# A new track on a tick: shown at once from the cache, lyrics fetched in the background, not waited on.
+fresh = {'CIDER_CACHE_DIR': tempfile.mkdtemp()}
+LYRICS_DELAY[0] = 1.5
+started = time.time()
+tick = ui('poll', **{**variables, 'track': '100'}, **fresh)
+assert time.time() - started < 1, time.time() - started
+t = tick['update']['ids']
+assert t['title']['text'] == 'Current Song' and t['lyricsList']['placeholder'] == 'Loading lyrics…' and tick['variables']['have'] == 'a'
+time.sleep(2.5)
+later = ui('poll', **tick['variables'], **fresh)
+assert later['update']['ids']['lyricsList']['data']['src'][1]['lyricText.text'] == 'First line' and later['variables']['have'] == 'al'
+assert 'lyricsList' not in ui('poll', **later['variables'], **fresh)['update']['ids']
+assert not list(pathlib.Path(fresh['CIDER_CACHE_DIR']).glob('lyrics/*.fetching')) and not list(pathlib.Path(panel_env['CIDER_CACHE_DIR']).glob('lyrics/*.fetching'))
+LYRICS_DELAY[0] = 0
+
+# Panel actions
+calls.clear()
+moved = ui('queue-down', **{**variables, 'tab': 'queue'}, selection='0:100', **panel_env)['update']['ids']
 assert ('POST', '/api/v1/playback/queue/move-to-position', {'startIndex': 0, 'destinationIndex': 1}) in calls
 assert moved['queueList']['select'] == '1:200' and moved['status']['text'] == 'Moved down'
-assert json.loads(run('ui', 'copy-lyric', '200', 'lyrics', 'l2', 'l2').stdout)['copy']['src'] == 'Second line'
-offline = json.loads(run('ui', 'poll', '200', 'lyrics', '', CIDER_URL='http://127.0.0.1:9').stdout)['update']['ids']
-assert offline['title']['text'] == "Cider isn't running" and offline['play']['enabled'] is False
+assert ui('copy-lyric', **variables, selection='l2', **panel_env)['copy']['src'] == 'Second line'
+switched = ui('tab:lyrics', **{**variables, 'tab': 'queue', 'sig': ''}, **panel_env)['update']['ids']
+assert switched['lyricsList'] == {'select': 'l2'} and switched['lyricsPane']['hidden'] is False
+offline = ui('poll', **variables, CIDER_URL='http://127.0.0.1:9', **panel_env)
+assert offline['update']['ids']['title']['text'] == "Cider isn't running" and offline['update']['ids']['play']['enabled'] is False
+assert offline['pulse'] == {'interval': 5}
 
 # Package
 with zipfile.ZipFile(ROOT / 'dist/Cider.alfredworkflow') as z:

@@ -1,5 +1,9 @@
 #import <Foundation/Foundation.h>
 #import <CommonCrypto/CommonDigest.h>
+#import <fcntl.h>
+#import <spawn.h>
+
+extern char **environ;
 
 // One binary, three roles, all talking to Cider's local RPC API (http://localhost:10767):
 //   cider filter <query>                 Alfred Script Filter JSON for the `cider` keyword
@@ -61,8 +65,8 @@ static NSURLSession *session(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
-        config.timeoutIntervalForRequest = 2.5;
-        config.timeoutIntervalForResource = 5;
+        config.timeoutIntervalForRequest = 1.5;  // each request also sets its own timeout
+        config.timeoutIntervalForResource = 8;
         config.connectionProxyDictionary = @{};
         config.HTTPMaximumConnectionsPerHost = 8;
         shared = [NSURLSession sessionWithConfiguration:config];
@@ -82,11 +86,13 @@ static NSData *load(NSURLRequest *request, NSInteger *status) {
     if (status) *status = code;
     return result;
 }
-// Calls Cider and returns parsed JSON, or nil with a CiderError code.
-static id api(NSString *method, NSString *path, NSDictionary *body, NSError **error) {
+// Calls Cider and returns parsed JSON, or nil with a CiderError code. Cider answers locally in
+// milliseconds, so a short timeout keeps a hung Cider from stalling Alfred.
+static id apiWithTimeout(NSString *method, NSString *path, NSDictionary *body, NSTimeInterval timeout, NSError **error) {
     NSURL *url = [NSURL URLWithString:[env(@"CIDER_URL", @"http://localhost:10767") stringByAppendingString:path]];
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
     request.HTTPMethod = method;
+    request.timeoutInterval = timeout;
     [request setValue:token() forHTTPHeaderField:@"apptoken"];
     if (body) {
         request.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
@@ -109,13 +115,18 @@ static id api(NSString *method, NSString *path, NSDictionary *body, NSError **er
     }
     return json;
 }
+static id api(NSString *method, NSString *path, NSDictionary *body, NSError **error) {
+    return apiWithTimeout(method, path, body, 1.5, error);
+}
 static id playback(NSString *method, NSString *path, NSDictionary *body, NSError **error) {
     return api(method, [@"/api/v1/playback" stringByAppendingString:path], body, error);
 }
 
 // Current track (nil when nothing is loaded), play state and toggles, fetched in parallel.
-static NSDictionary *playerState(NSError **error) {
-    NSArray *paths = @[@"/now-playing", @"/is-playing", @"/volume", @"/shuffle-mode", @"/repeat-mode", @"/autoplay"];
+// Shuffle and repeat come with now-playing. `slow` also reads volume and autoplay, which the
+// panel checks every few seconds instead of on every tick.
+static NSDictionary *playerState(BOOL slow, NSError **error) {
+    NSArray *paths = slow ? @[@"/now-playing", @"/is-playing", @"/volume", @"/autoplay"] : @[@"/now-playing", @"/is-playing"];
     NSMutableArray *results = [NSMutableArray array];
     for (NSUInteger i = 0; i < paths.count; i++) [results addObject:NSNull.null];
     __block NSError *failure;
@@ -132,15 +143,22 @@ static NSDictionary *playerState(NSError **error) {
         return nil;
     }
     NSDictionary *info = dict(dict(results[0])[@"info"]);
+    NSNumber *shuffle = num(info[@"shuffleMode"]), *repeat = num(info[@"repeatMode"]);
+    if (!shuffle || !repeat) {  // nothing loaded, or an older Cider without these fields
+        shuffle = num(dict(playback(@"GET", @"/shuffle-mode", nil, nil))[@"value"]);
+        repeat = num(dict(playback(@"GET", @"/repeat-mode", nil, nil))[@"value"]);
+    }
     if (!dict(info[@"playParams"])) info = nil;
     NSMutableDictionary *state = [NSMutableDictionary dictionary];
     if (info) state[@"info"] = info;
     state[@"playing"] = B(info && [num(dict(results[1])[@"is_playing"]) boolValue]);
-    NSNumber *volume = num(dict(results[2])[@"volume"]);
-    if (volume) state[@"volume"] = volume;
-    state[@"shuffle"] = num(dict(results[3])[@"value"]) ?: @0;
-    state[@"repeat"] = num(dict(results[4])[@"value"]) ?: @0;
-    state[@"autoplay"] = B([num(dict(results[5])[@"value"]) boolValue]);
+    state[@"shuffle"] = shuffle ?: @0;
+    state[@"repeat"] = repeat ?: @0;
+    if (slow) {
+        NSNumber *volume = num(dict(results[2])[@"volume"]);
+        if (volume) state[@"volume"] = volume;
+        state[@"autoplay"] = B([num(dict(results[3])[@"value"]) boolValue]);
+    }
     return state;
 }
 
@@ -162,14 +180,14 @@ static NSString *artworkURL(NSDictionary *artwork, int size) {
     return [url stringByReplacingOccurrencesOfString:@"{w}" withString:@(size).stringValue];
 }
 // Returns a local file for the artwork, downloading it once. Nil if it cannot be fetched.
-static NSString *artworkFile(NSDictionary *artwork, int size, BOOL download) {
+static NSString *artworkFile(NSDictionary *artwork, int size, NSTimeInterval download) {
     NSString *url = artworkURL(artwork, size);
     if (![url hasPrefix:@"https://"]) return nil;
     NSString *path = [cacheDir(@"art") stringByAppendingPathComponent:[sha1(url) stringByAppendingPathExtension:@"png"]];
     if ([NSFileManager.defaultManager fileExistsAtPath:path]) return path;
     if (!download) return nil;
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:url]];
-    request.timeoutInterval = 4;
+    request.timeoutInterval = download;
     NSInteger status = 0;
     NSData *data = load(request, &status);
     if (status != 200 || data.length < 100) return nil;
@@ -191,18 +209,21 @@ static void pruneArtwork(void) {
 }
 
 // Synced lyric lines [{start, text}], cached per track. Empty when the track has none.
-static NSArray *lyrics(NSString *track) {
+// Without `fetch`, returns nil when the lyrics aren't cached yet.
+static NSArray *lyricsFor(NSString *track, BOOL fetch) {
     if (!track.length || [track rangeOfString:@"^[A-Za-z0-9._-]+$" options:NSRegularExpressionSearch].location == NSNotFound) return @[];
     NSString *path = [cacheDir(@"lyrics") stringByAppendingPathComponent:[track stringByAppendingPathExtension:@"json"]];
     NSDictionary *attrs = [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
     NSArray *cached = array([NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:path] ?: [NSData data] options:0 error:nil]);
     // Tracks without lyrics are retried after ten minutes.
     if (cached && (cached.count || -[attrs.fileModificationDate timeIntervalSinceNow] < 600)) return cached;
+    if (!fetch) return nil;
 
+    // Cider may have to fetch these from Apple, so allow longer than for playback calls.
     NSError *error;
-    id json = api(@"GET", [@"/api/v2/lyrics/" stringByAppendingString:track], nil, &error);
+    id json = apiWithTimeout(@"GET", [@"/api/v2/lyrics/" stringByAppendingString:track], nil, 5, &error);
     NSArray *raw = array(dict(dict(json)[@"data"])[@"lines"]);
-    if (!raw) raw = array(api(@"GET", [@"/api/v1/lyrics/" stringByAppendingString:track], nil, nil));  // older Cider builds
+    if (!raw) raw = array(apiWithTimeout(@"GET", [@"/api/v1/lyrics/" stringByAppendingString:track], nil, 5, nil));  // older Cider builds
     if (!raw && error.code == CiderOffline) return @[];
     NSMutableArray *lines = [NSMutableArray array];
     for (NSDictionary *line in raw ?: @[]) {
@@ -214,6 +235,7 @@ static NSArray *lyrics(NSString *track) {
     [[NSJSONSerialization dataWithJSONObject:lines options:0 error:nil] writeToFile:path atomically:YES];
     return lines;
 }
+static NSArray *lyrics(NSString *track) { return lyricsFor(track, YES); }
 // Index of the line being sung at `time`, or -1 before the first line.
 static NSInteger lyricIndex(NSArray *lines, double time) {
     NSInteger index = -1;
@@ -233,15 +255,15 @@ static NSInteger currentQueueIndex(NSArray *items, NSString *track) {
     }
     return -1;
 }
-// Downloads missing queue thumbnails in parallel, for at most ~1.5 seconds.
-static void prefetchThumbnails(NSArray *items) {
+// Downloads missing queue thumbnails in parallel for at most `limit` seconds.
+static void prefetchThumbnails(NSArray *items, NSTimeInterval limit) {
     dispatch_group_t group = dispatch_group_create();
     for (NSDictionary *item in items) {
         NSDictionary *artwork = dict(queueAttributes(item)[@"artwork"]);
-        if (!artwork || artworkFile(artwork, 120, NO)) continue;
-        dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ artworkFile(artwork, 120, YES); });
+        if (!artwork || artworkFile(artwork, 120, 0)) continue;
+        dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ artworkFile(artwork, 120, limit); });
     }
-    dispatch_group_wait(group, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)));
+    dispatch_group_wait(group, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(limit * NSEC_PER_SEC)));
 }
 
 #pragma mark - Actions
@@ -403,7 +425,7 @@ static NSArray *menu(NSDictionary *state, NSString *query) {
             NSString *time = [NSString stringWithFormat:@"%@ / %@", timestamp(position(info)), timestamp(duration(info))];
             NSString *subtitle = joined(@[playing ? @"▶︎" : @"❚❚", joined(@[str(info[@"artistName"]), str(info[@"albumName"])], @" · "), time], @"  ");
             NSMutableDictionary *card = panelItem(str(info[@"name"]) ?: @"Unknown title", subtitle,
-                                                  artworkFile(dict(info[@"artwork"]), 200, YES) ?: @"nowplaying", @"lyrics");
+                                                  artworkFile(dict(info[@"artwork"]), 200, 1.5) ?: @"nowplaying", @"lyrics");
             card[@"mods"] = @{@"cmd": @{@"valid": @YES, @"arg": @"playpause", @"subtitle": playing ? @"Pause" : @"Play", @"variables": @{@"route": @"run"}},
                               @"alt": @{@"valid": @YES, @"arg": @"info", @"subtitle": @"Open the player on track details"}};
             NSString *share = joined(@[str(info[@"name"]), str(info[@"artistName"])], @" — ");
@@ -487,7 +509,7 @@ static NSArray *queueItems(NSDictionary *state, NSString *filter, NSError **erro
     if (!items) return nil;
     NSString *track = trackID(state[@"info"]);
     NSInteger current = currentQueueIndex(items, track);
-    prefetchThumbnails(items);
+    prefetchThumbnails(items, 1.5);
     NSMutableArray *rows = [NSMutableArray array];
     for (NSUInteger i = 0; i < items.count; i++) {
         NSDictionary *a = queueAttributes(items[i]);
@@ -497,7 +519,7 @@ static NSArray *queueItems(NSDictionary *state, NSString *filter, NSError **erro
         NSString *label = (NSInteger)i == current ? @"Now playing" : (NSInteger)i < current ? @"Played" : nil;
         NSString *subtitle = joined(@[label ?: @"", meta, timestamp([num(a[@"durationInMillis"]) doubleValue] / 1000)], @" · ");
         NSString *suffix = [NSString stringWithFormat:@"%lu:%@", (unsigned long)i, ident];
-        NSMutableDictionary *row = item(name, subtitle, artworkFile(dict(a[@"artwork"]), 120, NO) ?: @"note", [@"queue-play:" stringByAppendingString:suffix]);
+        NSMutableDictionary *row = item(name, subtitle, artworkFile(dict(a[@"artwork"]), 120, 0) ?: @"note", [@"queue-play:" stringByAppendingString:suffix]);
         row[@"uid"] = ident;
         row[@"mods"] = @{
             @"cmd": @{@"valid": @YES, @"arg": [@"queue-remove:" stringByAppendingString:suffix], @"subtitle": @"Remove from the queue"},
@@ -538,7 +560,7 @@ static NSArray *lyricItems(NSDictionary *state, NSString *filter) {
 static void filter(NSString *rawQuery) {
     NSString *query = [rawQuery.lowercaseString stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
     NSError *error;
-    NSDictionary *state = playerState(&error);
+    NSDictionary *state = playerState(YES, &error);
     if (!state) {
         printJSON(@{@"items": errorItems(error), @"rerun": @1, @"skipknowledge": @YES});
         return;
@@ -563,18 +585,146 @@ static void filter(NSString *rawQuery) {
 
 static NSDictionary *symbol(NSString *name) { return @{@"type": @"symbol", @"src": name}; }
 static NSString *const kAccent = @"systemPinkColor";
+// Controls whose look changes rarely. Ticks resend them only when they differ from last time.
+static NSArray *controlIDs(void) {
+    return @[@"shuffle", @"prev", @"play", @"next", @"repeat", @"volDown", @"volUp", @"autoplay", @"stop", @"library", @"favorite",
+             @"volume", @"volLabel", @"tabLyrics", @"tabQueue", @"tabInfo", @"lyricsPane", @"queuePane", @"infoPane"];
+}
 
-// Builds the panel update. `full` also resends track details, artwork, lyrics and queue.
-static NSDictionary *panel(NSString *command, NSString *selection, NSDictionary *state, NSError *error, NSString *track, NSString *tab, NSString *line, BOOL full, BOOL refreshQueue, NSString *status) {
+// Claims the right to fetch a track's artwork and lyrics for 20 s, so ticks don't start duplicate downloads.
+static NSString *fetchMarker(NSString *track) {
+    return [cacheDir(@"lyrics") stringByAppendingPathComponent:[track stringByAppendingPathExtension:@"fetching"]];
+}
+static BOOL claimFetch(NSString *track) {
+    if (!track.length) return NO;
+    NSString *marker = fetchMarker(track);
+    NSDate *claimed = [[NSFileManager.defaultManager attributesOfItemAtPath:marker error:nil] fileModificationDate];
+    if (claimed && -claimed.timeIntervalSinceNow < 20) return NO;
+    return [NSData.data writeToFile:marker atomically:NO];
+}
+
+// Fetches into the cache from a detached `cider prefetch`, so a tick never waits on the network.
+static void fetchInBackground(NSString *track) {
+    if (!claimFetch(track)) return;
+    NSString *exe = NSBundle.mainBundle.executablePath;
+    if (!exe) return;
+    posix_spawn_file_actions_t files;
+    posix_spawn_file_actions_init(&files);
+    for (int fd = 0; fd <= 2; fd++) posix_spawn_file_actions_addopen(&files, fd, "/dev/null", fd ? O_WRONLY : O_RDONLY, 0);
+    posix_spawnattr_t attrs;
+    posix_spawnattr_init(&attrs);
+    posix_spawnattr_setflags(&attrs, POSIX_SPAWN_SETSID);
+    char *argv[] = {(char *)exe.fileSystemRepresentation, "prefetch", (char *)track.UTF8String, NULL};
+    pid_t pid;
+    posix_spawn(&pid, argv[0], &files, &attrs, argv, environ);
+    posix_spawn_file_actions_destroy(&files);
+    posix_spawnattr_destroy(&attrs);
+}
+
+// `cider prefetch <track>`: artwork, lyrics and queue thumbnails for the playing track.
+static void prefetch(NSString *track) {
+    NSDictionary *info = dict(dict(playback(@"GET", @"/now-playing", nil, nil))[@"info"]);
+    if (![trackID(info) isEqualToString:track]) return;
+    artworkFile(dict(info[@"artwork"]), 600, 6);
+    lyrics(track);
+    prefetchThumbnails(queue(nil) ?: @[], 4);
+    [NSFileManager.defaultManager removeItemAtPath:fetchMarker(track) error:nil];
+}
+
+// What one panel response should contain.
+typedef struct {
+    BOOL details;   // resend title, artwork, details and lyric rows
+    BOOL queue;     // resend queue rows
+    BOOL fetch;     // may wait on artwork and lyrics downloads (only `load`, which runs asynchronously)
+    NSTimeInterval thumbs;  // how long to wait on queue thumbnail downloads
+} PanelParts;
+
+// Panel state that round-trips through Alfred variables between calls.
+typedef struct {
+    NSString *command, *track, *tab, *line, *sig, *selection;
+    NSString *have;      // what the panel shows for `track`: "a" artwork, "l" lyrics
+    double stamp;        // when volume and autoplay were last read
+    NSString *volume, *autoplay;
+    NSInteger pace;      // current pulse interval
+} PanelArgs;
+
+static NSDictionary *detailsMarkdown(NSDictionary *info) {
+    if (!info) return @{@"text": @"Nothing is playing in Cider."};
+    NSMutableString *md = [NSMutableString stringWithFormat:@"## %@\n\n", str(info[@"name"]) ?: @"Unknown title"];
+    NSMutableArray *genres = [NSMutableArray array], *audio = [NSMutableArray array], *lines = [NSMutableArray array];
+    for (id name in array(info[@"genreNames"])) if ([name isKindOfClass:NSString.class] && ![name isEqualToString:@"Music"]) [genres addObject:name];
+    NSDictionary *traitNames = @{@"lossless": @"Lossless", @"hi-res-lossless": @"Hi-Res Lossless", @"atmos": @"Dolby Atmos", @"spatial": @"Spatial Audio"};
+    for (NSString *t in array(info[@"audioTraits"])) if ([t isKindOfClass:NSString.class] && traitNames[t]) [audio addObject:traitNames[t]];
+    double length = duration(info);
+    NSArray *rows = @[
+        @[@"Artist", str(info[@"artistName"]) ?: @""], @[@"Album", str(info[@"albumName"]) ?: @""],
+        @[@"Genre", [genres componentsJoinedByString:@", "]], @[@"Released", str(info[@"releaseDate"]) ?: @""],
+        @[@"Duration", length > 0 ? timestamp(length) : @""],
+        @[@"Track", num(info[@"trackNumber"]) ? [info[@"trackNumber"] stringValue] : @""],
+        @[@"Audio", [audio componentsJoinedByString:@" · "]],
+        @[@"Tempo", num(info[@"bpm"]) ? [NSString stringWithFormat:@"%@ BPM%@", info[@"bpm"], str(info[@"key"]) ? [@" · key " stringByAppendingString:info[@"key"]] : @""] : @""],
+        @[@"Composer", str(info[@"composerName"]) ?: @""],
+    ];
+    for (NSArray *r in rows) if ([r[1] length]) [lines addObject:[NSString stringWithFormat:@"**%@** · %@", r[0], r[1]]];
+    [md appendString:[lines componentsJoinedByString:@"  \n"]];
+    if (str(info[@"url"])) [md appendFormat:@"\n\n[Open in Apple Music](%@)\n", info[@"url"]];
+    return @{@"text": md};
+}
+
+static NSArray *lyricRows(NSArray *lines) {
+    NSMutableArray *rows = [NSMutableArray array];
+    for (NSUInteger i = 0; i < lines.count; i++)
+        [rows addObject:@{@"uid": [NSString stringWithFormat:@"l%lu", (unsigned long)i], @"lyricText.text": [lines[i][@"text"] length] ? lines[i][@"text"] : @"♪"}];
+    return rows;
+}
+
+// Queue rows, after downloading missing thumbnails for at most `thumbs` seconds.
+static void addQueue(NSMutableDictionary *ids, PanelArgs a, NSString *current, NSTimeInterval thumbs, BOOL selectCurrent) {
+    NSArray *items = queue(nil) ?: @[];
+    if (thumbs > 0) prefetchThumbnails(items, thumbs);
+    NSInteger currentIndex = currentQueueIndex(items, current);
+    NSMutableArray *rows = [NSMutableArray array];
+    for (NSUInteger i = 0; i < items.count; i++) {
+        NSDictionary *attrs = queueAttributes(items[i]);
+        NSString *art = artworkFile(dict(attrs[@"artwork"]), 120, 0);
+        NSString *meta = joined(@[(NSInteger)i == currentIndex ? @"Now playing" : @"", str(attrs[@"artistName"]),
+                                  timestamp([num(attrs[@"durationInMillis"]) doubleValue] / 1000)], @" · ");
+        [rows addObject:@{
+            @"uid": [NSString stringWithFormat:@"%lu:%@", (unsigned long)i, str(items[i][@"id"]) ?: @""],
+            @"queueTitle.text": str(attrs[@"name"]) ?: @"Unknown title",
+            @"queueMeta.text": meta,
+            @"queueTitle.colour": (NSInteger)i < currentIndex ? @"secondaryLabelColor" : @"labelColor",
+            @"queueThumb.image": art ? @{@"type": @"file", @"src": art} : symbol(@"music.note"),
+            @"queueNow.hidden": B((NSInteger)i != currentIndex),
+        }];
+    }
+    // Select the playing track when the queue opens; after an edit keep the edited row selected.
+    NSInteger select = selectCurrent ? currentIndex : -1;
+    if ([a.command hasPrefix:@"queue-"] && a.selection.length) {
+        NSInteger was = a.selection.integerValue;
+        select = [a.command isEqualToString:@"queue-up"] ? was - 1 : [a.command isEqualToString:@"queue-down"] ? was + 1
+               : [a.command isEqualToString:@"queue-clear"] ? -1 : was;
+        select = MIN(select, (NSInteger)rows.count - 1);
+    }
+    ids[@"queueList"] = select >= 0 ? @{@"data": @{@"src": rows}, @"select": rows[select][@"uid"]} : @{@"data": @{@"src": rows}};
+    ids[@"queueCount"] = @{@"text": items.count ? [NSString stringWithFormat:@"%lu tracks", (unsigned long)items.count] : @""};
+}
+
+// Builds the panel update for the current Cider state.
+static NSDictionary *panel(PanelArgs a, PanelParts parts, NSDictionary *state, NSError *error, NSString *status) {
     NSMutableDictionary *ids = [NSMutableDictionary dictionary];
     NSMutableDictionary *variables = [NSMutableDictionary dictionary];
-    if (![@[@"lyrics", @"queue", @"info"] containsObject:tab]) tab = @"lyrics";
+    NSString *tab = [@[@"lyrics", @"queue", @"info"] containsObject:a.tab] ? a.tab : @"lyrics";
     NSDictionary *info = state[@"info"];
     NSString *current = trackID(info) ?: @"";
-    BOOL changed = ![current isEqualToString:track ?: @""];
-    full = full || changed;
+    // A new track: refresh everything (init already sends what it needs).
+    if (![current isEqualToString:a.track ?: @""] && ![a.command isEqualToString:@"init"]) parts.details = parts.queue = YES;
     variables[@"track"] = current;
     variables[@"tab"] = tab;
+    BOOL playing = [state[@"playing"] boolValue];
+    // Tick every second while playing; slower when paused or when Cider is closed.
+    NSInteger pace = !state ? 5 : playing ? 1 : 3;
+    variables[@"pace"] = [@(pace) stringValue];
 
     BOOL controls = state != nil;
     for (NSString *key in @[@"shuffle", @"prev", @"play", @"next", @"repeat", @"volDown", @"volUp", @"autoplay", @"stop"]) ids[key] = [@{@"enabled": B(controls)} mutableCopy];
@@ -591,10 +741,13 @@ static NSDictionary *panel(NSString *command, NSString *selection, NSDictionary 
             @"status": @{@"text": status ?: title, @"colour": @"systemRedColor"},
         }];
         variables[@"track"] = @"";
-        return @{@"update": @{@"ids": ids}, @"variables": variables};
+        variables[@"sig"] = @"";
+        variables[@"have"] = @"";
+        NSMutableDictionary *out = [@{@"update": @{@"ids": ids}, @"variables": variables} mutableCopy];
+        if (pace != a.pace) out[@"pulse"] = @{@"interval": @(pace)};
+        return out;
     }
 
-    BOOL playing = [state[@"playing"] boolValue];
     double pos = position(info), length = duration(info);
     ids[@"play"][@"image"] = symbol(playing ? @"pause.fill" : @"play.fill");
     ids[@"play"][@"tooltip"] = playing ? @"Pause · Space" : @"Play · Space";
@@ -621,117 +774,88 @@ static NSDictionary *panel(NSString *command, NSString *selection, NSDictionary 
     ids[@"favorite"][@"image"] = symbol(loved ? @"heart.fill" : @"heart");
     ids[@"favorite"][@"contenttintcolour"] = loved ? kAccent : @"secondaryLabelColor";
     ids[@"favorite"][@"tooltip"] = loved ? @"Favorited" : @"Favorite";
-    if (status) ids[@"status"] = @{@"text": status, @"colour": @"secondaryLabelColor"};
-    else if (full) ids[@"status"] = @{@"text": @""};
-
-    NSArray *lines = info ? lyrics(current) : @[];
-    NSInteger index = lyricIndex(lines, pos);
-    NSString *lineID = lines.count ? [NSString stringWithFormat:@"l%ld", (long)MAX(0, index)] : @"";
-    variables[@"line"] = lineID;
-
-    if (full) {
-        NSString *art = info ? artworkFile(dict(info[@"artwork"]), 600, YES) : nil;
-        NSString *year = [str(info[@"releaseDate"]) length] >= 4 ? [info[@"releaseDate"] substringToIndex:4] : nil;
-        ids[@"art"] = @{@"image": art ? @{@"type": @"file", @"src": art} : symbol(@"music.note")};
-        ids[@"title"] = @{@"text": info ? (str(info[@"name"]) ?: @"Unknown title") : @"Nothing playing"};
-        ids[@"artist"] = @{@"text": info ? (str(info[@"artistName"]) ?: @"") : @"Start something in Cider"};
-        ids[@"album"] = @{@"text": joined(@[str(info[@"albumName"]), year], @" · ")};
-
-        NSMutableArray *rows = [NSMutableArray array];
-        for (NSUInteger i = 0; i < lines.count; i++) {
-            NSString *text = [lines[i][@"text"] length] ? lines[i][@"text"] : @"♪";
-            [rows addObject:@{@"uid": [NSString stringWithFormat:@"l%lu", (unsigned long)i], @"lyricText.text": text}];
-        }
-        ids[@"lyricsList"] = @{@"data": @{@"src": rows}, @"placeholder": info ? @"No synced lyrics for this track" : @"Nothing playing"};
-        if (lines.count) ids[@"lyricsList"] = @{@"data": @{@"src": rows}, @"select": lineID};
-
-        NSMutableString *md = [NSMutableString string];
-        if (info) {
-            [md appendFormat:@"## %@\n\n", str(info[@"name"]) ?: @"Unknown title"];
-            NSArray *genres = array(info[@"genreNames"]);
-            NSMutableArray *g = [NSMutableArray array];
-            for (id name in genres) if ([name isKindOfClass:NSString.class] && ![name isEqualToString:@"Music"]) [g addObject:name];
-            NSArray *traits = array(info[@"audioTraits"]);
-            NSMutableArray *audio = [NSMutableArray array];
-            NSDictionary *traitNames = @{@"lossless": @"Lossless", @"hi-res-lossless": @"Hi-Res Lossless", @"atmos": @"Dolby Atmos", @"spatial": @"Spatial Audio"};
-            for (NSString *t in traits) if (traitNames[t]) [audio addObject:traitNames[t]];
-            NSArray *rowsMD = @[
-                @[@"Artist", str(info[@"artistName"]) ?: @""], @[@"Album", str(info[@"albumName"]) ?: @""],
-                @[@"Genre", [g componentsJoinedByString:@", "]], @[@"Released", str(info[@"releaseDate"]) ?: @""],
-                @[@"Duration", length > 0 ? timestamp(length) : @""],
-                @[@"Track", num(info[@"trackNumber"]) ? [NSString stringWithFormat:@"%@", info[@"trackNumber"]] : @""],
-                @[@"Audio", [audio componentsJoinedByString:@" · "]],
-                @[@"Tempo", num(info[@"bpm"]) ? [NSString stringWithFormat:@"%@ BPM%@", info[@"bpm"], str(info[@"key"]) ? [@" · key " stringByAppendingString:info[@"key"]] : @""] : @""],
-                @[@"Composer", str(info[@"composerName"]) ?: @""],
-            ];
-            NSMutableArray *lines = [NSMutableArray array];
-            for (NSArray *r in rowsMD) if ([r[1] length]) [lines addObject:[NSString stringWithFormat:@"**%@** · %@", r[0], r[1]]];
-            [md appendString:[lines componentsJoinedByString:@"  \n"]];
-            if (str(info[@"url"])) [md appendFormat:@"\n\n[Open in Apple Music](%@)\n", info[@"url"]];
-        } else {
-            [md appendString:@"Nothing is playing in Cider."];
-        }
-        ids[@"infoText"] = @{@"text": md};
-    } else if (lines.count && [tab isEqualToString:@"lyrics"] && ![lineID isEqualToString:line ?: @""]) {
-        ids[@"lyricsList"] = @{@"select": lineID};
-    }
-
-    if (full || refreshQueue) {
-        NSArray *items = queue(nil) ?: @[];
-        NSInteger currentIndex = currentQueueIndex(items, current);
-        prefetchThumbnails(items);
-        NSMutableArray *rows = [NSMutableArray array];
-        for (NSUInteger i = 0; i < items.count; i++) {
-            NSDictionary *a = queueAttributes(items[i]);
-            NSString *art = artworkFile(dict(a[@"artwork"]), 120, NO);
-            NSString *label = (NSInteger)i == currentIndex ? @"Now playing" : nil;
-            NSString *meta = joined(@[label ?: @"", str(a[@"artistName"]), timestamp([num(a[@"durationInMillis"]) doubleValue] / 1000)], @" · ");
-            [rows addObject:@{
-                @"uid": [NSString stringWithFormat:@"%lu:%@", (unsigned long)i, str(items[i][@"id"]) ?: @""],
-                @"queueTitle.text": str(a[@"name"]) ?: @"Unknown title",
-                @"queueMeta.text": meta,
-                @"queueTitle.colour": (NSInteger)i < currentIndex ? @"secondaryLabelColor" : @"labelColor",
-                @"queueThumb.image": art ? @{@"type": @"file", @"src": art} : symbol(@"music.note"),
-                @"queueNow.hidden": B((NSInteger)i != currentIndex),
-            }];
-        }
-        // Select the playing track when the queue opens; after an edit keep the edited row selected.
-        NSInteger select = full || [command isEqualToString:@"tab:queue"] ? currentIndex : -1;
-        if ([command hasPrefix:@"queue-"] && selection.length) {
-            NSInteger was = selection.integerValue;
-            select = [command isEqualToString:@"queue-up"] ? was - 1 : [command isEqualToString:@"queue-down"] ? was + 1
-                   : [command isEqualToString:@"queue-clear"] ? -1 : was;
-            select = MIN(select, (NSInteger)rows.count - 1);
-        }
-        ids[@"queueList"] = select >= 0 ? @{@"data": @{@"src": rows}, @"select": rows[select][@"uid"]} : @{@"data": @{@"src": rows}};
-        ids[@"queueCount"] = @{@"text": items.count ? [NSString stringWithFormat:@"%lu tracks", (unsigned long)items.count] : @""};
-    }
-
-    // Tabs
     NSDictionary *tabs = @{@"lyrics": @"tabLyrics", @"queue": @"tabQueue", @"info": @"tabInfo"};
     for (NSString *t in tabs) ids[tabs[t]] = @{@"effect": [t isEqualToString:tab] ? @"glass" : @"none", @"bordered": B([t isEqualToString:tab]),
                                                @"contenttintcolour": [t isEqualToString:tab] ? @"labelColor" : @"secondaryLabelColor"};
     ids[@"lyricsPane"] = @{@"hidden": B(![tab isEqualToString:@"lyrics"])};
     ids[@"queuePane"] = @{@"hidden": B(![tab isEqualToString:@"queue"])};
     ids[@"infoPane"] = @{@"hidden": B(![tab isEqualToString:@"info"])};
-    return @{@"update": @{@"ids": ids}, @"variables": variables};
+    if (status) ids[@"status"] = @{@"text": status, @"colour": @"secondaryLabelColor"};
+    else if (parts.details) ids[@"status"] = @{@"text": @""};
+
+    // Artwork and lyrics appear as soon as they're cached: `have` records what the panel already shows.
+    NSMutableString *have = [NSMutableString stringWithString:parts.details ? @"" : (a.have ?: @"")];
+    if (![have containsString:@"a"]) {
+        NSDictionary *artwork = dict(info[@"artwork"]);
+        NSString *art = info ? artworkFile(artwork, 600, parts.fetch ? 6 : 0) : nil;
+        BOOL none = !info || ![artworkURL(artwork, 600) hasPrefix:@"https://"];
+        if (art || none) [have appendString:@"a"];
+        if (art || parts.details) ids[@"art"] = @{@"image": art ? @{@"type": @"file", @"src": art} : symbol(@"music.note")};
+    }
+    NSArray *lines = info ? lyricsFor(current, NO) : @[];
+    if (!lines && parts.fetch) lines = lyrics(current);
+    NSInteger index = lyricIndex(lines ?: @[], pos);
+    NSString *lineID = lines.count ? [NSString stringWithFormat:@"l%ld", (long)MAX(0, index)] : @"";
+    variables[@"line"] = lineID;
+    if (![have containsString:@"l"]) {
+        if (lines) [have appendString:@"l"];
+        if (lines.count) ids[@"lyricsList"] = @{@"data": @{@"src": lyricRows(lines)}, @"select": lineID};
+        else if (lines || parts.details)
+            ids[@"lyricsList"] = @{@"data": @{@"src": @[]}, @"placeholder": !info ? @"Nothing playing" : lines ? @"No synced lyrics for this track" : @"Loading lyrics…"};
+    } else if (lines.count && [tab isEqualToString:@"lyrics"] && ![lineID isEqualToString:a.line ?: @""]) {
+        ids[@"lyricsList"] = @{@"select": lineID};
+    }
+    variables[@"have"] = have;
+    // Still missing: fetch in the background. `init` leaves this to `load`, which starts right after.
+    if (have.length < 2 && !parts.fetch && ![a.command isEqualToString:@"init"]) fetchInBackground(current);
+
+    if (parts.details) {
+        NSString *year = [str(info[@"releaseDate"]) length] >= 4 ? [info[@"releaseDate"] substringToIndex:4] : nil;
+        ids[@"title"] = @{@"text": info ? (str(info[@"name"]) ?: @"Unknown title") : @"Nothing playing"};
+        ids[@"artist"] = @{@"text": info ? (str(info[@"artistName"]) ?: @"") : @"Start something in Cider"};
+        ids[@"album"] = @{@"text": joined(@[str(info[@"albumName"]), year], @" · ")};
+        ids[@"infoText"] = detailsMarkdown(info);
+    }
+    if (parts.queue) addQueue(ids, a, current, parts.thumbs, parts.details || [a.command isEqualToString:@"tab:queue"]);
+
+    // Skip unchanged controls on ticks; Alfred then only redraws the progress and the lyric line.
+    NSMutableDictionary *controlState = [NSMutableDictionary dictionary];
+    for (NSString *key in controlIDs()) if (ids[key]) controlState[key] = ids[key];
+    NSData *json = [NSJSONSerialization dataWithJSONObject:controlState options:NSJSONWritingSortedKeys error:nil];
+    NSString *sig = sha1([[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding]);
+    if (!parts.details && [sig isEqualToString:a.sig ?: @""]) [ids removeObjectsForKeys:controlIDs()];
+    variables[@"sig"] = sig;
+
+    NSMutableDictionary *out = [@{@"update": @{@"ids": ids}, @"variables": variables} mutableCopy];
+    if (pace != a.pace) out[@"pulse"] = @{@"interval": @(pace)};
+    return out;
 }
 
+// ui <command> <track> <tab> <line> <stamp> <volume> <autoplay> <sig> <pace> <have> <selection>
 static void ui(NSArray *args) {
-    NSString *command = args.count > 0 ? args[0] : @"poll", *track = args.count > 1 ? args[1] : @"",
-             *tab = args.count > 2 ? args[2] : @"", *line = args.count > 3 ? args[3] : @"", *selection = args.count > 4 ? args[4] : @"";
-    NSString *status = nil, *failure = nil;
-    BOOL full = NO, refreshQueue = NO;
+    NSString *(^arg)(NSUInteger) = ^NSString *(NSUInteger i) { return args.count > i ? args[i] : @""; };
+    PanelArgs a = {.command = arg(0).length ? arg(0) : @"poll", .track = arg(1), .tab = arg(2), .line = arg(3), .stamp = arg(4).doubleValue,
+                   .volume = arg(5), .autoplay = arg(6), .sig = arg(7), .pace = arg(8).integerValue, .have = arg(9), .selection = arg(10)};
+    NSString *command = a.command, *status = nil, *failure = nil;
+    PanelParts parts = {NO, NO, NO, 0};
     if ([command isEqualToString:@"init"]) {
-        full = YES;
-        if ([@[@"lyrics", @"queue", @"info"] containsObject:selection]) tab = selection;
+        // Runs before the window appears: use only what is cached, never wait on the network.
+        parts.details = YES;
+        if ([@[@"lyrics", @"queue", @"info"] containsObject:a.selection]) a.tab = a.selection;
+        parts.queue = [a.tab isEqualToString:@"queue"];
+    } else if ([command isEqualToString:@"load"]) {
+        // Runs right after the window appears: download whatever init had to leave out, then the queue thumbnails.
+        parts.queue = YES;
+        parts.fetch = claimFetch(a.track);
+        parts.thumbs = 4;
     } else if ([command hasPrefix:@"tab:"]) {
-        tab = [command substringFromIndex:4];
-        refreshQueue = [tab isEqualToString:@"queue"];
-        full = [tab isEqualToString:@"lyrics"];  // reselect the current line
+        a.tab = [command substringFromIndex:4];
+        parts.queue = [a.tab isEqualToString:@"queue"];
+        parts.thumbs = 1.5;
+        if ([a.tab isEqualToString:@"lyrics"]) a.line = @"";  // reselect the current line
     } else if ([command isEqualToString:@"copy-lyric"]) {
-        NSArray *lines = lyrics(track);
-        NSInteger i = [selection hasPrefix:@"l"] ? [[selection substringFromIndex:1] integerValue] : -1;
+        NSArray *lines = lyricsFor(a.track, NO) ?: @[];
+        NSInteger i = [a.selection hasPrefix:@"l"] ? [[a.selection substringFromIndex:1] integerValue] : -1;
         if (i >= 0 && i < (NSInteger)lines.count && [lines[i][@"text"] length]) {
             printJSON(@{@"copy": @{@"type": @"text", @"src": lines[i][@"text"]}, @"update": @{@"ids": @{@"status": @{@"text": @"Copied the lyric", @"colour": @"secondaryLabelColor"}}}});
         } else {
@@ -742,30 +866,42 @@ static void ui(NSArray *args) {
         NSString *action = command;
         if ([command isEqualToString:@"voldown"] || [command isEqualToString:@"volup"]) action = [command isEqualToString:@"voldown"] ? @"volume:-10" : @"volume:+10";
         if ([command isEqualToString:@"lyric"]) {
-            NSArray *lines = lyrics(track);
-            NSInteger i = [selection hasPrefix:@"l"] ? [[selection substringFromIndex:1] integerValue] : -1;
+            NSArray *lines = lyricsFor(a.track, NO) ?: @[];
+            NSInteger i = [a.selection hasPrefix:@"l"] ? [[a.selection substringFromIndex:1] integerValue] : -1;
             action = i >= 0 && i < (NSInteger)lines.count ? [NSString stringWithFormat:@"lyric:%.3f", [lines[i][@"start"] doubleValue]] : @"";
         }
-        if ([command hasPrefix:@"queue-"] && ![command isEqualToString:@"queue-clear"]) {
-            action = [selection rangeOfString:@"^\\d+:[A-Za-z0-9._-]+$" options:NSRegularExpressionSearch].location != NSNotFound
-                   ? [NSString stringWithFormat:@"%@:%@", command, selection] : @"";
-            refreshQueue = YES;
-        }
-        if ([command isEqualToString:@"queue-clear"]) refreshQueue = YES;
+        if ([command hasPrefix:@"queue-"] && ![command isEqualToString:@"queue-clear"])
+            action = [a.selection rangeOfString:@"^\\d+:[A-Za-z0-9._-]+$" options:NSRegularExpressionSearch].location != NSNotFound
+                   ? [NSString stringWithFormat:@"%@:%@", command, a.selection] : @"";
+        parts.queue = [command hasPrefix:@"queue-"];
         if (!action.length) failure = [command hasPrefix:@"queue"] ? @"Select a track in the queue first" : @"Select a lyric line first";
         else status = perform(action, &failure);
         // Give Cider a moment to switch tracks or apply the change before reading it back.
         if (status) usleep([@[@"next", @"previous", @"queue-play", @"lyric"] containsObject:command] ? 450000 : 200000);
     }
+
+    // Volume and autoplay rarely change outside the panel, so ticks reuse the last values for 5 s.
+    double now = NSDate.date.timeIntervalSince1970;
+    BOOL slow = ![command isEqualToString:@"poll"] || now - a.stamp >= 5 || !a.volume.length;
     NSError *error;
-    NSDictionary *state = playerState(&error);
-    NSDictionary *view = panel(command, selection, state, error, track, tab, line, full, refreshQueue, failure ?: status);
+    NSMutableDictionary *state = [playerState(slow, &error) mutableCopy];
+    if (state && !slow) {
+        state[@"volume"] = @(a.volume.doubleValue);
+        state[@"autoplay"] = B([a.autoplay isEqualToString:@"1"]);
+    }
+    NSMutableDictionary *view = [panel(a, parts, state, error, failure ?: status) mutableCopy];
+    NSMutableDictionary *variables = [view[@"variables"] mutableCopy];
+    if (state) {
+        variables[@"stamp"] = slow ? [NSString stringWithFormat:@"%.0f", now] : arg(4);
+        variables[@"vol"] = [state[@"volume"] stringValue] ?: @"";
+        variables[@"auto"] = [state[@"autoplay"] boolValue] ? @"1" : @"0";
+    }
+    view[@"variables"] = variables;
+    if (parts.fetch) [NSFileManager.defaultManager removeItemAtPath:fetchMarker(a.track) error:nil];
     if (failure && state) {
-        NSMutableDictionary *m = [view mutableCopy];
-        NSMutableDictionary *ids = [m[@"update"][@"ids"] mutableCopy];
+        NSMutableDictionary *ids = [view[@"update"][@"ids"] mutableCopy];
         ids[@"status"] = @{@"text": failure, @"colour": @"systemOrangeColor"};
-        m[@"update"] = @{@"ids": ids};
-        view = m;
+        view[@"update"] = @{@"ids": ids};
     }
     printJSON(view);
 }
@@ -799,8 +935,10 @@ int main(int argc, const char *argv[]) {
             if (![env(@"notify", @"1") isEqualToString:@"0"]) printf("%s", message.UTF8String);
         } else if ([command isEqualToString:@"ui"]) {
             ui([args subarrayWithRange:NSMakeRange(1, args.count - 1)]);
+        } else if ([command isEqualToString:@"prefetch"] && args.count > 1) {
+            prefetch(args[1]);
         } else {
-            fprintf(stderr, "usage: cider filter <query> | run <action> | ui <command> [track] [tab] [line] [selection]\n");
+            fprintf(stderr, "usage: cider filter <query> | run <action> | ui <command> <state…> | prefetch <track>\n");
             return 2;
         }
     }
