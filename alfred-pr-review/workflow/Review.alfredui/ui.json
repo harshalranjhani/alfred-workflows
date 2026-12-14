@@ -618,7 +618,7 @@
                           "tooltip": "Provider and model for the next round. A different model than the PR's last round starts a new T3 thread with the previous report.",
                           "constraints": {
                             "size": {
-                              "width": 250
+                              "width": 290
                             }
                           }
                         },

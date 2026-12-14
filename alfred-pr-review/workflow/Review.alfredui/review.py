@@ -28,7 +28,8 @@ SKILL = (HOME / ".codex/plugins/cache/mattpocock/mattpocock-skills/1.3.2"
          / "skills/engineering/code-review/SKILL.md")
 EFFORTS = {"low": "Low", "medium": "Medium", "high": "High", "xhigh": "XHigh", "max": "Max"}
 FULL = tuple(EFFORTS)
-# Provider instance, display name, and models: (id, label, effort option id, supported efforts).
+T3_SETTINGS = HOME / ".t3/userdata/settings.json"
+# T3 driver (also its built-in account's ID), display name, and models: (id, label, effort option id, supported efforts).
 PROVIDERS = (
     ("codex", "Codex", (
         ("gpt-6.2-sol", "GPT-6.2 Sol", "reasoningEffort", FULL),
@@ -51,9 +52,40 @@ PROVIDERS = (
         ("composer-2.5", "Composer 2.5", "", ()),
     )),
 )
-MODELS = {f"{provider}/{model}": {"provider": provider, "model": model, "label": f"{name} · {label}",
-                                  "option": option, "efforts": efforts}
-          for provider, name, models in PROVIDERS for model, label, option, efforts in models}
+
+
+def load_models(settings=T3_SETTINGS):
+    """List the models for every enabled T3 account, including extra accounts for one provider."""
+    try:
+        instances = json.loads(settings.read_text()).get("providerInstances") or {}
+    except (OSError, ValueError, AttributeError):
+        instances = {}
+    models = {}
+    for driver, name, catalog in PROVIDERS:
+        accounts = {driver: {}}
+        accounts.update((id, item) for id, item in instances.items() if item.get("driver") == driver)
+        for account, item in accounts.items():
+            if item.get("enabled") is False:
+                continue
+            for model, label, option, efforts in catalog:
+                models[f"{account}/{model}"] = {
+                    "provider": account, "model": model, "label": f"{item.get('displayName') or name} · {label}",
+                    "option": option, "efforts": efforts}
+    return models
+
+
+def picker_items():
+    items = []
+    previous = ""
+    for value, model in MODELS.items():
+        if previous and model["provider"] != previous:
+            items.append({"type": "separator"})
+        previous = model["provider"]
+        items.append({"text": model["label"], "value": value})
+    return items
+
+
+MODELS = load_models()
 DEFAULT_CHOICE = {"reviewer": "codex/gpt-6.2-sol", "effort": "medium"}
 BUSY = {"preparing", "queued", "starting", "running", "waiting", "submitted", "following"}
 ROUND_LABELS = {"review": "Review", "rereview": "Re-review", "saved": "Saved review"}
@@ -77,7 +109,7 @@ def make_choice(reviewer, effort):
     effort = effort.strip() or DEFAULT_CHOICE["effort"]
     model = MODELS.get(reviewer)
     if not model:
-        raise ReviewError("Choose a reviewer model from the list.")
+        raise ReviewError("That reviewer is not enabled in T3. Choose another one from the list.")
     if effort not in EFFORTS:
         raise ReviewError("Choose an effort level from the list.")
     if not model["efforts"]:
@@ -101,6 +133,16 @@ def thread_choice(record, thread):
         return record["choice"]
     reviewer = f"{thread['providerInstanceId']}/{thread['model']}"
     return {"reviewer": reviewer, "effort": "medium"} if reviewer in MODELS else {}
+
+
+def starting_choice(record):
+    """The PR's own reviewer, or the last one you used when the PR has no rounds yet."""
+    candidates = [record.get("choice")]
+    if not rounds(record):
+        used = [(entry.get("started", ""), entry["choice"]) for _, saved in saved_records().values()
+                for entry in rounds(saved) if entry.get("choice")]
+        candidates += [choice for _, choice in sorted(used, key=lambda item: item[0], reverse=True)]
+    return next((choice for choice in candidates if choice and choice["reviewer"] in MODELS), DEFAULT_CHOICE)
 
 
 def command(*args, timeout=25, stdin=None, env=None):
@@ -412,7 +454,7 @@ def render(pr, record, *, fill=False, error="", selected="", dashboard=False, pi
         "reviewer": {"enabled": not active},
         "effort": {"enabled": not active},
         "modelBadge": {"text": f"Round model: {choice_label(last_choice)}" if last_choice else
-                       f"Default: {choice_label(DEFAULT_CHOICE)}"},
+                       f"Default: {choice_label(starting_choice(record))}"},
         "history": {"enabled": True},
         "repository": {"text": REPO},
         "detailTitle": {"text": title},
@@ -432,7 +474,7 @@ def render(pr, record, *, fill=False, error="", selected="", dashboard=False, pi
         fields["pr"]["text"] = pr
     if pick:
         # Show the PR's last reviewer so the next round continues in the same thread by default.
-        saved = record.get("choice") or DEFAULT_CHOICE
+        saved = starting_choice(record)
         fields["reviewer"]["selected"] = saved["reviewer"]
         fields["effort"]["selected"] = saved.get("effort") or DEFAULT_CHOICE["effort"]
     if dashboard:
@@ -571,7 +613,8 @@ def main(action, value, selection="", approval="", *, guidance="", choice=None):
                 return {}
             if action == "auto" and record.get("status") not in BUSY:
                 action = "rereview" if record.get("reviewed_head") else "review"
-                choice = record.get("choice")
+                saved = record.get("choice") or starting_choice(record)
+                choice = make_choice(saved["reviewer"], saved["effort"])
             elif action in ("review", "rereview"):
                 choice = make_choice(*(choice or ("", "")))
             if action in ("review", "rereview"):
@@ -594,6 +637,9 @@ if __name__ == "__main__":
             output = main(action, value, guidance=selection, choice=(approval, effort))
         else:
             output = main(action, value, selection, approval)
+            if action == "init":
+                # ui.json lists only the built-in accounts. Fill in the ones set up in T3.
+                output["update"]["ids"]["reviewer"]["items"] = picker_items()
         print(json.dumps(output))
     except (ReviewError, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
         print(json.dumps(render("", {}, error=str(error))))

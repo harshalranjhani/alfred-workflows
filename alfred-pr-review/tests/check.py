@@ -13,6 +13,47 @@ sys.path.insert(0, str(SOURCE.parent))
 spec = importlib.util.spec_from_file_location("review", SOURCE)
 review = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(review)
+review.MODELS = review.load_models(Path("/nonexistent"))  # Ignore the accounts on this Mac.
+
+
+def check_accounts():
+    with tempfile.TemporaryDirectory() as directory:
+        settings = Path(directory) / "settings.json"
+        settings.write_text(json.dumps({"providerInstances": {
+            "cursor": {"driver": "cursor", "enabled": False},
+            "claudeAgent_2": {"driver": "claudeAgent", "displayName": "Claude Work", "enabled": True},
+            "claudeAgent_3": {"driver": "claudeAgent", "displayName": "Claude Off", "enabled": False},
+            "claudeAgent": {"driver": "claudeAgent"},
+            "other": {"driver": "unsupported"},
+        }}))
+        work = "claudeAgent_2/claude-opus-5-5"
+        with patch.multiple(review, MODELS=review.load_models(settings), DATA=Path(directory) / "state"):
+            assert {model["provider"] for model in review.MODELS.values()} == {"codex", "claudeAgent", "claudeAgent_2"}
+            items = review.picker_items()
+            assert {"text": "Claude Work · Claude Opus 5.5", "value": work} in items
+            assert [item.get("type") for item in items].count("separator") == 2
+            choice = review.make_choice(work, "high")
+            # A PR without rounds starts from the last reviewer used; earlier PRs keep their own.
+            assert review.starting_choice({}) == review.DEFAULT_CHOICE
+            def saved(choice, day):
+                return {"choice": choice, "rounds": [{"id": "a" * 32, "kind": "review", "status": "completed",
+                                                      "head": "a" * 40, "choice": choice, "started": day}]}
+            codex = saved(review.DEFAULT_CHOICE, "2026-01-01T00:00:00+00:00")
+            review.save_record("2", saved(choice, "2026-01-02T00:00:00+00:00"))
+            review.save_record("1", codex)
+            assert review.starting_choice({}) == choice
+            assert review.starting_choice(codex) == review.DEFAULT_CHOICE
+            assert review.starting_choice({"head": "a" * 40, "status": "completed"}) == review.DEFAULT_CHOICE
+            # An account turned off in T3 is skipped, and starting with it fails clearly.
+            with patch.object(review, "MODELS", review.load_models(Path("/nonexistent"))):
+                assert review.starting_choice({}) == review.DEFAULT_CHOICE
+                try:
+                    review.make_choice(work, "high")
+                except review.ReviewError as error:
+                    assert "not enabled in T3" in str(error)
+                else:
+                    raise AssertionError(work)
+    print("T3 accounts passed, including a second account for one provider and the last-used default.")
 
 
 def check():
@@ -351,5 +392,6 @@ def check_activity():
 
 
 if __name__ == "__main__":
+    check_accounts()
     check()
     check_activity()
