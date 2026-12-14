@@ -148,7 +148,10 @@ def check():
         def mock_git(path, *args):
             if args == ("remote", "get-url", "origin"):
                 return "git@github.com:example/repo.git"
-            return git(path, *args)
+            try:
+                return git(path, *args)
+            except subprocess.CalledProcessError as error:
+                raise review.ReviewError(str(error)) from error
 
         def mock_t3(action, *args, stdin=None):
             if action == "show":
