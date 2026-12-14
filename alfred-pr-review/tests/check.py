@@ -153,7 +153,9 @@ def check():
         def mock_t3(action, *args, stdin=None):
             if action == "show":
                 assert args[0] == "thread"
-                return {"thread": thread, "messages": [
+                if thread.get("deleted"):
+                    raise review.ReviewError("Thread thread is no longer available. Thread ids belong to one environment")
+                return {"thread": thread, "error": thread.get("error"), "messages": [
                     {"role": "assistant", "runId": run_id, "text": f"Findings for {run_id}"},
                 ]}
             sent.append(stdin)
@@ -215,6 +217,12 @@ def check():
             assert "text" not in result["update"]["ids"]["guidance"]
             assert len(sent) == 1
             (worktree / "untracked").unlink()
+            # A local commit is refused. A checkout that only moved along the PR is accepted.
+            git(worktree, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
+                "commit", "--allow-empty", "-m", "local")
+            assert "local changes" in review.main("rereview", "42")["update"]["ids"]["status"]["text"]
+            git(worktree, "reset", "--hard", first_head)
+            review.save_record("42", {**review.read_record("42"), "checkout_head": "0" * 40})
             assert review.main("rereview", "42", guidance=second_guidance)["pulse"]["interval"] == 2
             assert f"Last completed review head: {first_head}" in sent[-1]
             assert "Re-review this PR" in sent[-1]
@@ -232,7 +240,7 @@ def check():
             expected.update(provider="claudeAgent", model="claude-opus-5-5", option="effort=high")
             third = review.main("rereview", "42", choice=("claudeAgent/claude-opus-5-5", "high"))
             assert third["pulse"]["interval"] == 2 and len(starts) == 2
-            assert "Findings for run-2" in sent[-1] and "new thread with a different reviewer model" in sent[-1]
+            assert "Findings for run-2" in sent[-1] and "new thread without the earlier conversation" in sent[-1]
             assert "repo PR #42 re-review" in starts[-1]
             record = review.read_record("42")
             assert record["choice"] == {"reviewer": "claudeAgent/claude-opus-5-5", "effort": "high"}
@@ -261,6 +269,45 @@ def check():
             for prompt in sent:
                 assert all(f"[P{level}]" in prompt for level in range(4))
                 assert "top-level PR conversation comment with exactly `LGTM` as its entire body" in prompt
+
+            # A failed first review shows the reason. After its thread is deleted, Review starts a new one.
+            def stuck(pr):
+                review.save_record(pr, {"thread": "thread", "run": "run-1", "head": head, "status": "preparing",
+                                        "branch": "alfred-review/pr-44-old", "choice": record["choice"],
+                                        "link": thread["link"], "rounds": [{
+                                            "id": "b" * 32, "kind": "review", "head": head, "status": "preparing",
+                                            "started": "2020-01-01T00:00:00+00:00", "choice": record["choice"]}]})
+            saved_thread = dict(thread)
+            stuck("44")
+            thread.update(status="failed", error={"message": "You've hit your 5-hour limit"})
+            fields = review.main("poll", "44")["update"]["ids"]
+            assert "5-hour limit" in fields["findings"]["text"] and fields["review"]["enabled"]
+            for state in ("failed", "preparing"):
+                stuck("44")
+                thread.update(deleted=True)
+                if state == "preparing":
+                    view = review.main("poll", "44")
+                    fields = view["update"]["ids"]
+                    assert fields["review"]["enabled"] and fields["reviewer"]["enabled"] and not fields["open"]["enabled"]
+                    assert "deleted" in fields["findings"]["text"] and view["pulse"]["interval"] == 0
+                else:
+                    review.save_record("44", {**review.read_record("44"), "status": "failed"})
+                count = len(starts)
+                view = review.main("review", "44", choice=("claudeAgent/claude-opus-5-5", "high"))
+                assert view["pulse"]["interval"] == 2 and len(starts) == count + 1
+                assert "new thread without the earlier conversation" in sent.pop()
+            # Other T3 errors keep the round in progress.
+            stuck("44")
+            with patch.object(review, "t3", side_effect=review.ReviewError("T3 is not running")):
+                assert "not running" in review.main("poll", "44")["update"]["ids"]["status"]["text"]
+            assert review.read_record("44")["status"] == "preparing"
+            # A follow-up sent in T3 finishes the round instead of locking the PR.
+            thread.clear()
+            thread.update(saved_thread, status="completed", activeRunId=None, latestRunId="run-5")
+            run_id = "run-5"
+            view = review.main("poll", "44")
+            assert view["variables"]["report"] == "Findings for run-5" and view["update"]["ids"]["rereview"]["enabled"]
+            (review.DATA / "44.json").unlink()
 
             review.save_record("43", {"status": "interrupted", "reviewed_head": first_head,
                                       "head": head, "findings": "Older saved report"})

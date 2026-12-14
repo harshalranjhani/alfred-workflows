@@ -91,7 +91,7 @@ BUSY = {"preparing", "queued", "starting", "running", "waiting", "submitted", "f
 ROUND_LABELS = {"review": "Review", "rereview": "Re-review", "saved": "Saved review"}
 STATUS_LABELS = {"waiting": "Needs input", "completed": "Complete", "failed": "Failed",
                  "interrupted": "Stopped", "cancelled": "Cancelled", "rolled_back": "Rolled back",
-                 "no_result": "No report"}
+                 "no_result": "No report", "missing": "Thread deleted in T3"}
 PR_URL = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/"
                     r"([1-9][0-9]*)(?:[/?#][^\s<>()\[\]]*)?(?=$|[\s<>()\[\]])", re.IGNORECASE)
 
@@ -101,6 +101,10 @@ os.environ["PATH"] = os.pathsep.join((str(HOME / ".local/bin"), "/opt/homebrew/b
 
 class ReviewError(Exception):
     pass
+
+
+class MissingThread(ReviewError):
+    """The review's T3 thread was deleted."""
 
 
 def make_choice(reviewer, effort):
@@ -254,22 +258,39 @@ def history_fields(selected):
 
 
 def read_thread(record):
-    return t3("show", record["thread"], "--messages", "10")
+    try:
+        return t3("show", record["thread"], "--messages", "10")
+    except ReviewError as error:
+        if f"Thread {record['thread']} is no longer available" in str(error):
+            raise MissingThread("The T3 thread for this review was deleted. Start the round again.") from error
+        raise
+
+
+def failure_text(info):
+    """T3's error for a failed run, or the provider's last message, such as a usage limit."""
+    error = info.get("error")
+    if isinstance(error, dict):
+        error = error.get("message")
+    messages = [message.get("text", "") for message in info["messages"] if message["role"] == "assistant"]
+    return str(error or (messages[-1] if messages else "")).strip()[:500]
 
 
 def refresh(pr, record):
-    info = read_thread(record)
+    try:
+        info = read_thread(record)
+    except MissingThread:
+        # Nothing is left to wait for, so unlock the PR for another round.
+        record.setdefault("rounds", rounds(record))
+        record["rounds"][-1]["status"] = record["status"] = "missing"
+        record["link"] = ""
+        save_record(pr, record)
+        return True
     thread = info["thread"]
     run = thread.get("activeRunId") or thread.get("latestRunId")
     if not run:
         return False  # T3 may still be provisioning the worktree.
-    if record["run"] and run != record["run"]:
-        # A child review can wake this thread after the first turn ends.
-        messages = info["messages"]
-        if record["status"] != "following" or any(
-            message["role"] == "user" and message["runId"] == run for message in messages
-        ):
-            raise ReviewError("This T3 thread has another run. Open it to check the review.")
+    # A later run belongs to this round too: a child review can wake the thread, and you can
+    # send a follow-up in T3, such as "Continue where you left off". Follow the latest run.
     previous = json.dumps(record)
     record.setdefault("rounds", rounds(record))
     entry = record["rounds"][-1]
@@ -290,6 +311,10 @@ def refresh(pr, record):
             entry["findings"] = findings[-1]
         else:
             record["status"] = "no_result"
+    if record["status"] == "failed" and failure_text(info):
+        entry["error"] = failure_text(info)
+    else:
+        entry.pop("error", None)
     entry["status"] = record["status"]
     if json.dumps(record) == previous:
         return False
@@ -310,7 +335,15 @@ def worktree(pr, record, thread, head):
             git(PROJECT, "rev-parse", "--path-format=absolute", "--git-common-dir")):
         raise ReviewError("The T3 review worktree is missing or has changed. Open it in T3.")
     current = git(path, "rev-parse", "HEAD")
-    if current not in (record.get("checkout_head", record["head"]), head) or git(path, "status", "--porcelain"):
+    known = current in (record.get("checkout_head", record["head"]), head)
+    if not known:
+        # A follow-up in T3 may have moved the checkout to a newer commit of the PR.
+        try:
+            git(path, "merge-base", "--is-ancestor", current, head)
+            known = True
+        except ReviewError:
+            pass
+    if not known or git(path, "status", "--porcelain"):
         raise ReviewError("The review worktree has local changes. Check it in T3 before retrying.")
     if current != head:
         git(path, "reset", "--keep", head)
@@ -325,9 +358,11 @@ def make_prompt(action, url, revision, record, guidance="", new_thread=False):
     findings = record.get("findings") if action == "rereview" else None
     prior_report = f"\nPrevious review report for reference:\n{findings}\n" if findings else ""
     if new_thread:
-        prior_report += ("\nThis round runs in a new thread with a different reviewer model. Treat the previous "
-                         "report as the record of earlier rounds, and read the PR's existing review comments "
-                         "on GitHub before posting so you do not duplicate them.\n")
+        prior_report += ("\nThis round runs in a new thread without the earlier conversation. Earlier rounds may "
+                         "have posted findings, so read the PR's existing review comments on GitHub before posting "
+                         "and do not duplicate them.\n")
+        if findings:
+            prior_report += "Treat the previous report as the record of earlier rounds.\n"
     paths = "\n".join(f"- {path}" for path in REFERENCES)
     reference_list = f"Reference documents:\n{paths}\n" if paths else ""
     guidance = guidance.strip()
@@ -368,8 +403,11 @@ def launch(pr, action, record, guidance="", choice=None):
 
     thread = None
     if record:
-        thread = read_thread(record)["thread"]
-        if thread.get("activeRunId") or thread["status"] in BUSY:
+        try:
+            thread = read_thread(record)["thread"]
+        except MissingThread:
+            pass  # Start a new thread below.
+        if thread and (thread.get("activeRunId") or thread["status"] in BUSY):
             raise ReviewError("A review is already running. Open it in T3 if it needs input.")
 
     for path in (*REFERENCES, SKILL):
@@ -391,7 +429,7 @@ def launch(pr, action, record, guidance="", choice=None):
     # T3 cannot switch a thread's model from the CLI, so a different choice gets a new
     # thread. The re-review prompt carries the previous report into that thread.
     same_thread = bool(thread and thread.get("worktreePath") and thread_choice(record, thread) == choice)
-    prompt = make_prompt(action, url, revision, record, guidance, new_thread=bool(thread) and not same_thread)
+    prompt = make_prompt(action, url, revision, record, guidance, new_thread=bool(record) and not same_thread)
     if same_thread:
         worktree(pr, record, thread, head)
         result = t3("send", record["thread"], "-", stdin=prompt)
@@ -422,7 +460,7 @@ def thread_url(link):
 
 
 STATUS_COLOURS = {"completed": "systemGreenColor", "failed": "systemRedColor", "waiting": "systemOrangeColor",
-                  "no_result": "systemOrangeColor", "interrupted": "systemOrangeColor",
+                  "no_result": "systemOrangeColor", "missing": "systemOrangeColor", "interrupted": "systemOrangeColor",
                   "cancelled": "secondaryLabelColor", "rolled_back": "secondaryLabelColor"}
 
 
@@ -441,6 +479,11 @@ def render(pr, record, *, fill=False, error="", selected="", dashboard=False, pi
     if entry is latest and not report and record.get("findings"):
         report = record["findings"]
         findings = f"**Previous saved report**\n\n{report}"
+    notice = {"missing": "**This review's T3 thread was deleted.** Start the round again to open a new thread.",
+              "failed": "**The review failed.** " + (entry.get("error") or "Open it in T3 for the reason.") +
+                        "\n\nTry again, or choose another reviewer first."}.get(entry.get("status"))
+    if notice and entry is latest:
+        findings = f"{notice}\n\n---\n\n{findings}" if findings else notice
     link = thread_url(record.get("link", ""))
     title = f"PR #{pr}" if pr else "Select a pull request"
     if record.get("title"):

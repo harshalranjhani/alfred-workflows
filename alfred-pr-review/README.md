@@ -24,6 +24,8 @@ Choose Activity to see the ten most recent GitHub comments, replies, and review 
 
 Choose Approve PR at any time and confirm. The workflow checks GitHub first. It won't approve a closed or merged PR, your own PR, a commit you already approved, or a PR with a review running. If nothing needs attention, it approves the PR's current commit. If there are new commits since your last review, your review posted inline findings, or no review has completed, Activity shows those warnings first. Choose Approve PR again to approve anyway. That second Approve goes through only if the account, commit and warnings haven't changed. Choose Report to return to the saved findings.
 
+If a review fails, the panel shows the reason, such as a usage limit. Choose another reviewer if you need to, then start the round again. If you deleted the review's thread in T3 Code, the next round opens a new one. Follow-up messages you send in the thread count as part of the same round.
+
 Press ⌘↩ to review or ⌘⇧↩ to re-review. Press ⌘O to open the thread in T3 Code or ⌘⇧C to copy the displayed findings.
 
 Starting a review authorizes the reviewer to post findings with your GitHub account. Each inline finding starts with a priority from `[P0]` to `[P3]`. When a completed review has no actionable findings, the reviewer posts `LGTM` as a PR conversation comment. Use Approve PR to submit an approval.
