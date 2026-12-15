@@ -71,7 +71,13 @@ def check():
     for obj in objects.values():
         if obj["type"].endswith(".external"):
             assert info["connections"][obj["uid"]][0]["destinationuid"] == panel["uid"]
+    config = {item["variable"]: item for item in info["userconfigurationconfig"]}
+    for name in ("review", "rereview"):
+        assert config[f"{name}_prompt"]["config"]["default"] == SOURCE.with_name(f"{name}.md").read_text().strip()
+    assert config["review_latest_documents"]["config"]["default"] is True
     ui = json.loads(SOURCE.with_name("ui.json").read_text())
+    for name in ("review_prompt", "rereview_prompt", "review_latest_documents", "review_documents"):
+        assert ui["variablesconfig"][name]["scriptenv"]
     assert ui["variablesconfig"]["review_selection"]["src"] == "variable"
     assert ui["variablesconfig"]["keyword_pr"]["src"] == "args[0]"
 
@@ -193,6 +199,20 @@ def check():
             assert review.main("init", url)["update"]["ids"]["pr"]["text"] == "42"
             default_prompt = review.make_prompt("review", url, {"baseRefOid": base, "headRefOid": head}, {}, " \n")
             assert "Optional guidance for this round" not in default_prompt
+            with patch.dict(review.os.environ, review_prompt="Custom review steps for [P9]."):
+                custom = review.make_prompt("review", url, {"baseRefOid": base, "headRefOid": head}, {})
+                assert "Custom review steps" in custom and "[P0]" not in custom and head in custom
+                assert "Custom" not in review.make_prompt("rereview", url, {"baseRefOid": base, "headRefOid": head}, {})
+            with patch.dict(review.os.environ, review_prompt=" "):
+                assert review.make_prompt("review", url, {"baseRefOid": base, "headRefOid": head}, {}) == default_prompt
+            docs = root / "docs"
+            docs.mkdir()
+            for name in ("Spec-v3-9-DRAFT.html", "Spec-v3-11-DRAFT.html", "Spec-v3-10.html", "Spec-v4-0-DRAFT.docx",
+                         "Other-v9-0-DRAFT.html", "Notes.html"):
+                (docs / name).touch()
+            assert review.newest_version(docs / "Spec-v3-9-DRAFT.html").name == "Spec-v3-11-DRAFT.html"
+            assert review.newest_version(docs / "Notes.html").name == "Notes.html"
+            assert review.newest_version(docs / "Spec-v4-0-DRAFT.docx").name == "Spec-v4-0-DRAFT.docx"
             first_guidance = 'Focus on the queue changes.\nCheck when "needs_review" is set.'
             submitted = review.main("review", "#42", guidance=first_guidance)
             assert submitted["pulse"]["interval"] == 2

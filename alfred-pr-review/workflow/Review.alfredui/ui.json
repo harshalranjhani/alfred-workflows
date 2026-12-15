@@ -922,6 +922,25 @@
                       "components": [
                         {
                           "type": "button",
+                          "id": "settings",
+                          "text": "Settings",
+                          "shortcut": "⌘,",
+                          "tooltip": "Edit prompts, documents and repository · ⌘,",
+                          "events": [
+                            {
+                              "triggers": "actioned",
+                              "action": {
+                                "type": "script",
+                                "src": "review.py",
+                                "args": [
+                                  "settings"
+                                ]
+                              }
+                            }
+                          ]
+                        },
+                        {
+                          "type": "button",
                           "id": "copy",
                           "text": "Copy",
                           "shortcut": "⌘⇧C",
@@ -1032,6 +1051,21 @@
     "keyword_pr": {
       "src": "args[0]",
       "default": ""
+    },
+    "review_prompt": {
+      "src": "variable",
+      "default": "",
+      "scriptenv": true
+    },
+    "rereview_prompt": {
+      "src": "variable",
+      "default": "",
+      "scriptenv": true
+    },
+    "review_latest_documents": {
+      "src": "variable",
+      "default": "",
+      "scriptenv": true
     }
   },
   "templates": {

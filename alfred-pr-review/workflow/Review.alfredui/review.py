@@ -22,8 +22,28 @@ PROJECT = Path(os.environ.get("review_project", "").strip()).expanduser()
 WORKFLOW_DATA = Path(os.environ.get("alfred_workflow_data") or
                      HOME / "Library/Application Support/Alfred/Workflow Data/local.harshal.trellis-pr-review")
 DATA = WORKFLOW_DATA / (REPO.lower().replace("/", "_") if REPO_SLUG.fullmatch(REPO) else "unconfigured")
-REFERENCES = tuple(Path(line.strip()).expanduser() for line in
-                   os.environ.get("review_documents", "").splitlines() if line.strip())
+DOCUMENTS = tuple(Path(line.strip()).expanduser() for line in
+                  os.environ.get("review_documents", "").splitlines() if line.strip())
+LATEST_DOCUMENTS = os.environ.get("review_latest_documents", "1") != "0"
+VERSIONED = re.compile(r"(?P<stem>.+-v)(?P<version>[0-9]+(?:[-.][0-9]+)*)(?P<tail>(?:-[A-Za-z][A-Za-z0-9-]*)?)(?P<ext>\.[A-Za-z0-9]+)")
+
+
+def newest_version(path):
+    """The newest file in the same folder that differs only by its -vX-Y version, such as -v3-11-DRAFT."""
+    match = VERSIONED.fullmatch(path.name)
+    if not match or not path.parent.is_dir():
+        return path
+    best, best_version = path, None
+    for candidate in path.parent.iterdir():
+        other = VERSIONED.fullmatch(candidate.name)
+        if other and candidate.is_file() and other["stem"] == match["stem"] and other["ext"] == match["ext"]:
+            version = tuple(int(part) for part in re.split(r"[-.]", other["version"]))
+            if best_version is None or version > best_version or (version == best_version and candidate == path):
+                best, best_version = candidate, version
+    return best
+
+
+REFERENCES = tuple(newest_version(path) if LATEST_DOCUMENTS else path for path in DOCUMENTS)
 SKILL = (HOME / ".codex/plugins/cache/mattpocock/mattpocock-skills/1.3.2"
          / "skills/engineering/code-review/SKILL.md")
 EFFORTS = {"low": "Low", "medium": "Medium", "high": "High", "xhigh": "XHigh", "max": "Max"}
@@ -353,6 +373,9 @@ def worktree(pr, record, thread, head):
 
 def make_prompt(action, url, revision, record, guidance="", new_thread=False):
     prompt_file = "rereview.md" if action == "rereview" else "review.md"
+    # The prompt set in Alfred → Workflows → PR Review → Configure Workflow, or the built-in one.
+    instructions = (os.environ.get(prompt_file.replace(".md", "_prompt"), "").strip()
+                    or (HERE / prompt_file).read_text().strip())
     previous = record.get("reviewed_head")
     previous_head = f"\nLast completed review head: {previous}" if previous else ""
     findings = record.get("findings") if action == "rereview" else None
@@ -377,18 +400,13 @@ PR head commit: {revision['headRefOid']}{previous_head}
 
 The current directory is the dedicated T3 worktree for this PR. Verify that HEAD equals the pinned PR head before reviewing. Use the pinned base as the fixed point for the three-dot diff. Keep the worktree unchanged and leave other checkouts alone. If HEAD differs, stop and report the mismatch.
 
-{(HERE / prompt_file).read_text().strip()} Wait for both review axes to finish before issuing your final report.
+Before posting any comment, make sure that GitHub still reports the pinned PR head. If the head moved, stop and report that the PR needs a re-review.
+
+{instructions}
 {prior_report}
 
 {reference_list}Review skill path: {SKILL}
-{review_guidance}
-
-Before posting any comment, make sure that GitHub still reports the pinned PR head. If the head moved, stop and report that the PR needs a re-review.
-
-Post inline comments on my behalf only for important, actionable findings you can substantiate. Start each inline comment with exactly one priority label: [P0] for a critical issue that needs immediate action, [P1] for an urgent issue, [P2] for an important issue that needs a fix, or [P3] for a lower-priority issue that still warrants action. State the concrete impact and the change needed. Anchor each inline comment to a line in the current GitHub diff and use the pinned head as the commit ID.
-
-If both review passes finish and no actionable findings remain, post one top-level PR conversation comment with exactly `LGTM` as its entire body. If an existing comment covers a finding that still needs action, report it without posting a duplicate or `LGTM`. If the review or publication fails, report the failure. Leave the PR's approval state, labels, and code unchanged.
-"""
+{review_guidance}"""
 
 
 def launch(pr, action, record, guidance="", choice=None):
@@ -598,7 +616,16 @@ def activity_view(pr, record, selection, approval=None):
     return view
 
 
+def open_settings():
+    bundle = os.environ.get("alfred_workflow_bundleid") or "local.harshal.trellis-pr-review"
+    command("/usr/bin/osascript", "-e", f'tell application id "com.runningwithcrayons.Alfred" '
+            f'to reveal workflow "{bundle}" with configuration')
+    return {}
+
+
 def main(action, value, selection="", approval="", *, guidance="", choice=None):
+    if action == "settings":
+        return open_settings()
     if action == "auto" and not value:
         return {}
     if not REPO_SLUG.fullmatch(REPO):
